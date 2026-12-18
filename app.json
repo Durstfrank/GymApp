@@ -1,0 +1,49 @@
+{
+  "expo": {
+    "name": "GymSocial",
+    "slug": "gymsocial",
+    "scheme": "gymsocial",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "light",
+    "ios": {
+      "supportsTablet": true
+    },
+    "android": {
+      "package": "com.francois.gymsocial",
+      "permissions": [
+        "CAMERA",
+        "READ_EXTERNAL_STORAGE",
+        "WRITE_EXTERNAL_STORAGE",
+        "VIBRATE"
+      ],
+      "adaptiveIcon": {
+        "backgroundColor": "#E6F4FE",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      }
+    },
+    "web": {
+      "favicon": "./assets/favicon.png"
+    },
+    "plugins": [
+      "expo-status-bar",
+      [
+        "expo-image-picker",
+        {
+          "cameraPermission": "GymSocial utilise la caméra pour publier vos entraînements.",
+          "microphonePermission": false,
+          "photosPermission": "GymSocial accède aux photos pour vos publications et stories."
+        }
+      ],
+      [
+        "expo-notifications",
+        {
+          "color": "#ff4d2e"
+        }
+      ]
+    ]
+  }
+}
