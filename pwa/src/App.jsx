@@ -2332,6 +2332,9 @@ function StoryViewerScreen() {
   const [loading, setLoading] = useState(true);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState('');
+  const [closing, setClosing] = useState(false);
+  const touchRef = useRef(null);
+  const blockTapUntil = useRef(0);
   useEffect(() => {
     let active = true;
     const load = async () => {
@@ -2368,10 +2371,50 @@ function StoryViewerScreen() {
     }
   }, [currentGroup, storyIndex, groupIndex, groups.length, navigate]);
   useEffect(() => {
-    if (!story) return undefined;
+    if (!story || closing) return undefined;
     const timer = setTimeout(() => advance(1), story.media_type === 'video' ? 10000 : 5000);
     return () => clearTimeout(timer);
-  }, [story, advance]);
+  }, [story, advance, closing]);
+  useEffect(() => {
+    if (!closing) return undefined;
+    const timer = setTimeout(() => navigate('/'), 250);
+    return () => clearTimeout(timer);
+  }, [closing, navigate]);
+  const handleTouchStart = (event) => {
+    if (event.touches.length !== 1 || closing) {
+      touchRef.current = null;
+      return;
+    }
+    const touch = event.touches[0];
+    touchRef.current = { id: touch.identifier, x: touch.clientX, y: touch.clientY, dx: 0, dy: 0 };
+  };
+  const handleTouchMove = (event) => {
+    if (!touchRef.current) return;
+    if (event.touches.length !== 1) {
+      touchRef.current = null;
+      return;
+    }
+    const touch = Array.from(event.touches).find((item) => item.identifier === touchRef.current.id);
+    if (!touch) return;
+    touchRef.current.dx = touch.clientX - touchRef.current.x;
+    touchRef.current.dy = touch.clientY - touchRef.current.y;
+  };
+  const handleTouchEnd = (event) => {
+    const start = touchRef.current;
+    touchRef.current = null;
+    if (!start) return;
+    const touch = Array.from(event.changedTouches).find((item) => item.identifier === start.id);
+    if (!touch) return;
+    const dx = touch.clientX - start.x;
+    const dy = touch.clientY - start.y;
+    if (Math.max(Math.abs(start.dx), Math.abs(start.dy), Math.abs(dx), Math.abs(dy)) > 12) {
+      blockTapUntil.current = Date.now() + 500;
+    }
+    if (dy <= -80 && Math.abs(dy) > Math.abs(dx) * 1.3) setClosing(true);
+  };
+  const handleStoryTap = (direction) => {
+    if (!closing && Date.now() >= blockTapUntil.current) advance(direction);
+  };
   const deleteStory = async () => {
     if (!story || story.user_id !== profile?.id || deleting) return;
     if (!window.confirm('Supprimer cette story ?')) return;
@@ -2407,13 +2450,13 @@ function StoryViewerScreen() {
   };
   if (loading) return <div className="story-viewer">Chargement…</div>;
   if (!story) return <div className="story-viewer"><p>Aucune story active.</p><button className="button secondary" onClick={() => navigate('/')}>Fermer</button></div>;
-  return <div className="story-viewer">
+  return <div className={`story-viewer${closing ? ' closing' : ''}`} onTouchStart={handleTouchStart} onTouchMove={handleTouchMove} onTouchEnd={handleTouchEnd} onTouchCancel={() => { touchRef.current = null; }}>
     <div className="story-progress">{currentGroup.stories.map((item, index) => <span key={item.id}><i className={index < storyIndex ? 'done' : index === storyIndex ? 'current' : ''} /></span>)}</div>
     <header className="story-owner"><Avatar src={currentGroup.profile.avatar_url} name={currentGroup.profile.display_name} size={35} /><button type="button" className="story-owner-name" onClick={(event) => { event.stopPropagation(); navigate(`/u/${currentGroup.id}`); }}><b>{currentGroup.profile.display_name || currentGroup.profile.username}</b></button><small>{timeAgo(story.created_at)}</small><div className="story-owner-actions">{story.user_id === profile?.id && <button className="icon-button light" aria-label="Supprimer la story" title="Supprimer la story" disabled={deleting} onClick={deleteStory}><MoreHorizontal size={21} /></button>}<button className="icon-button light" aria-label="Fermer" onClick={() => navigate('/')}><X size={21} /></button></div></header>
     {deleteError && <p className="story-delete-error" role="alert">{deleteError}</p>}
     {story.media_type === 'video' ? <MediaVideo key={story.id} src={story.media_url} autoPlay playsInline className="story-media" /> : <MediaImage key={story.id} className="story-media" src={story.media_url} alt="Story" />}
     {story.selfie_url && <MediaImage className="story-selfie" src={story.selfie_url} alt="Selfie de story" />}
-    <button className="story-tap left" aria-label="Story précédente" onClick={() => advance(-1)} /><button className="story-tap right" aria-label="Story suivante" onClick={() => advance(1)} />
+    <button className="story-tap left" aria-label="Story précédente" onClick={() => handleStoryTap(-1)} /><button className="story-tap right" aria-label="Story suivante" onClick={() => handleStoryTap(1)} />
   </div>;
 }
 
@@ -2929,7 +2972,7 @@ function ConversationThreadScreen() {
   };
   return <div className="page-stack conversation-page">
     <div className="conversation-heading"><Link className="button secondary" to="/inbox"><ArrowLeft size={16} /> Messages</Link><Link className="conversation-person" to={`/u/${userId}`}><Avatar src={person?.avatar_url} name={person?.display_name || person?.username} size={38} /><h1>{person?.display_name || person?.username || 'Conversation'}</h1></Link></div>
-    <div className="message-list">{messages.map((message) => <div key={message.id} className={`message-bubble ${message.sender_id === profile.id ? 'own' : ''}`}>{(message.image_url || message.selfie_url) && <div className="message-image">{message.image_url && <MediaImage src={message.image_url} alt="Photo envoyée" />}{message.selfie_url && <MediaImage src={message.selfie_url} alt={message.image_url ? 'Selfie' : 'Photo envoyée'} />}</div>}{message.body && <p>{message.body}</p>}<small>{new Date(message.created_at).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}</small></div>)}</div>
+    <div className="message-list">{messages.map((message) => <div key={message.id} className={`message-bubble ${message.sender_id === profile.id ? 'own' : ''}${message.image_url || message.selfie_url ? ' has-media' : ''}`}>{(message.image_url || message.selfie_url) && <div className="message-image"><MediaImage className="message-main-photo" src={message.image_url || message.selfie_url} alt="Photo envoyée" />{message.image_url && message.selfie_url && <MediaImage className="message-selfie" src={message.selfie_url} alt="Selfie" />}</div>}{message.body && <p>{message.body}</p>}<small>{new Date(message.created_at).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}</small></div>)}</div>
     <div className="conversation-composer">{(photo || selfie) && <div className="file-selected"><span>{photo ? 'Photo arrière prête' : 'Pas de photo arrière'}</span><span>{selfie ? 'Selfie prêt' : 'Selfie facultatif'}</span><button className="icon-button" onClick={() => { setPhoto(null); setSelfie(null); }} aria-label="Retirer les photos"><X size={16} /></button></div>}
       <form className="comment-form" onSubmit={send}><input ref={fileRef} type="file" accept="image/*" capture="environment" hidden onChange={(event) => { setPhoto(event.target.files?.[0] || null); event.target.value = ''; }} /><input ref={selfieRef} type="file" accept="image/*" capture="user" hidden onChange={(event) => { setSelfie(event.target.files?.[0] || null); event.target.value = ''; }} /><button type="button" className="icon-button" onClick={() => fileRef.current?.click()} aria-label="Prendre la photo arrière"><Camera size={19} /></button><button type="button" className="icon-button" onClick={() => selfieRef.current?.click()} aria-label="Ajouter un selfie en incrustation"><UserPlus size={18} /></button><input value={text} onFocus={(event) => { const input = event.currentTarget; window.setTimeout(() => input.scrollIntoView({ block: 'nearest' }), 300); }} onChange={(event) => setText(event.target.value)} placeholder="Écrire un message…" /><button className="button primary" disabled={busy || (!text.trim() && !photo && !selfie)}><Send size={17} /></button></form><ErrorMessage>{error}</ErrorMessage>
     </div>

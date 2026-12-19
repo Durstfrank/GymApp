@@ -394,7 +394,9 @@ label.stack, .stack label { display: flex; flex-direction: column; gap: 7px; col
 .capture-button.recording i { width: 24px; height: 24px; border-radius: 5px; background: #e33; }
 .camera-next { margin-top: 12px; }
 .camera-review-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 12px; }
-.story-viewer { position: fixed; inset: 0; z-index: 110; display: flex; align-items: center; justify-content: center; overflow: hidden; color: #fff; background: #000; }
+.story-viewer { position: fixed; inset: 0; z-index: 110; display: flex; align-items: center; justify-content: center; overflow: hidden; color: #fff; background: #000; touch-action: pan-x; overscroll-behavior: contain; }
+.story-viewer.closing { animation: story-close 250ms ease-in forwards; pointer-events: none; }
+@keyframes story-close { to { transform: translateY(-100%); opacity: 0; } }
 .story-media { width: 100%; height: 100%; object-fit: contain; }
 .story-progress { position: absolute; z-index: 3; top: max(11px, env(safe-area-inset-top)); left: 12px; right: 12px; display: flex; gap: 4px; }
 .story-progress span { height: 3px; flex: 1; overflow: hidden; border-radius: 2px; background: #626262; }
@@ -403,10 +405,10 @@ label.stack, .stack label { display: flex; flex-direction: column; gap: 7px; col
 .story-progress i.current { animation: story-progress 5s linear forwards; }
 @keyframes story-progress { to { width: 100%; } }
 .story-owner { position: absolute; z-index: 3; top: 25px; left: 12px; right: 12px; display: flex; align-items: center; gap: 8px; }
-.story-owner small { color: #ccc; }
-.story-owner-name { max-width: 42%; padding: 0; border: 0; color: #78a8ff; background: transparent; text-align: left; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; cursor: pointer; }
-.story-owner-name b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.story-owner-actions { display: flex; gap: 3px; margin-left: auto; }
+.story-owner small { flex: 0 0 auto; color: #ccc; white-space: nowrap; }
+.story-owner-name { flex: 0 1 auto; min-width: 0; padding: 0; overflow: hidden; border: 0; color: #78a8ff; background: transparent; text-align: left; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; cursor: pointer; }
+.story-owner-name b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.story-owner-actions { flex: 0 0 auto; display: flex; gap: 3px; margin-left: auto; }
 .story-owner-actions .icon-button { margin-left: 0; }
 .story-delete-error { position: absolute; z-index: 4; top: 67px; left: 12px; right: 12px; padding: 10px 12px; border: 1px solid #9c3d4c; border-radius: 10px; color: #ffd7dc; background: #3a1119e8; font-size: 13px; }
 .story-selfie { position: absolute; right: 17px; bottom: 25px; width: 25vw; max-width: 110px; aspect-ratio: 1; border: 2px solid #fff; border-radius: 16px; object-fit: cover; }
@@ -480,14 +482,17 @@ label.stack, .stack label { display: flex; flex-direction: column; gap: 7px; col
 .challenge-meter { width: 100%; height: 9px; overflow: hidden; border-radius: 8px; background: #1e3350; }
 .challenge-meter div { height: 100%; border-radius: inherit; background: var(--blue); }
 .challenge-card p { margin: 0; font-size: 12px; }
-.message-list { min-height: 250px; display: flex; flex-direction: column; gap: 9px; }
+.message-list { min-height: 250px; display: flex; flex-direction: column; gap: 8px; }
 .message-bubble { align-self: flex-start; max-width: min(82%, 500px); padding: 10px 12px; border: 1px solid var(--border); border-radius: 14px 14px 14px 4px; background: var(--card); }
+.message-bubble.has-media { max-width: min(82%, 266px); }
 .message-bubble.own { align-self: flex-end; border-color: #2857a1; border-radius: 14px 14px 4px 14px; background: #173a6d; }
-.message-bubble p { margin: 0 0 5px; white-space: pre-wrap; }
+.message-bubble p { margin: 0 0 5px; overflow-wrap: anywhere; white-space: pre-wrap; }
 .message-bubble small { display: block; color: #abc0de; text-align: right; font-size: 10px; }
-.message-image { position: relative; }
-.message-image img:first-child, .message-image .media-error:first-child { width: 230px; max-width: 100%; border-radius: 10px; }
-.message-image img:last-child, .message-image .media-error:last-child { position: absolute; right: 6px; bottom: 7px; width: 58px; height: 58px; border: 2px solid #fff; border-radius: 11px; object-fit: cover; }
+.message-image { position: relative; width: fit-content; max-width: 100%; }
+.message-image + p { margin-top: 8px; }
+.message-image .message-main-photo { display: block; max-width: min(240px, 100%); max-height: 320px; width: auto; height: auto; border-radius: 14px; }
+.message-image .message-main-photo.media-error, .message-image .message-main-photo.media-pending { width: 200px; min-height: 100px; }
+.message-image .message-selfie { position: absolute; right: 6px; bottom: 7px; width: 58px; height: 58px; max-width: calc(100% - 12px); max-height: calc(100% - 14px); min-height: 0; border: 2px solid #fff; border-radius: 11px; object-fit: cover; }
 .file-selected { display: flex; align-items: center; gap: 10px; }
 .file-selected img { width: 55px; height: 55px; border-radius: 10px; object-fit: cover; }
 .auth-page { min-height: 100vh; display: grid; place-items: center; padding: 24px 16px; background: #0a1628; }
