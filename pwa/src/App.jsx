@@ -247,7 +247,7 @@ function Layout() {
         <NavLink to="/" icon={<Activity />} label="Accueil" />
         <NavLink to="/train" icon={<Dumbbell />} label="Train" />
         <NavLink to="/inbox" icon={<MessageCircle />} label="Messages" />
-        <NavLink to="/me" icon={<Avatar src={profile?.avatar_url} name={profile?.display_name} size={22} />} label="Vous" />
+        <NavLink to="/me" icon={<Avatar src={profile?.avatar_url} name={profile?.display_name} size={29} />} label="Vous" />
       </nav>
     </>
   );
@@ -453,20 +453,73 @@ function PostCard({ post, liked, onLike, showActions = true }) {
 
 function OneRmSummary() {
   const profile = useAuthStore((state) => state.profile);
+  const refreshProfile = useAuthStore((state) => state.refreshProfile);
+  const [editingField, setEditingField] = useState(null);
+  const [value, setValue] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const lifts = [
+    ['bench_1rm', 'BENCH', 'Bench'],
+    ['deadlift_1rm', 'DEADLIFT', 'Deadlift'],
+    ['squat_1rm', 'SQUAT', 'Squat'],
+  ];
+  const openEditor = (field) => {
+    setEditingField(field);
+    setValue(Number(profile?.[field]) > 0 ? String(profile[field]) : '');
+    setError('');
+  };
+  const save = async (event) => {
+    event.preventDefault();
+    const amount = value.trim() === '' ? 0 : Number(value);
+    if (!Number.isFinite(amount) || amount < 0) {
+      setError('Entrez un poids valide en livres.');
+      return;
+    }
+    if (!profile?.id || !editingField) {
+      setError('Impossible de trouver le profil connecté.');
+      return;
+    }
+    setBusy(true);
+    setError('');
+    try {
+      const { error: updateError } = await supabase.from('profiles')
+        .update({ [editingField]: amount }).eq('id', profile.id);
+      if (updateError) throw updateError;
+      await refreshProfile();
+      setEditingField(null);
+    } catch (saveError) {
+      setError(blankError(saveError));
+    } finally {
+      setBusy(false);
+    }
+  };
   return (
-    <div className="one-rm-cards">
-      {[
-        ['BENCH', profile?.bench_1rm],
-        ['DEADLIFT', profile?.deadlift_1rm],
-        ['SQUAT', profile?.squat_1rm],
-      ].map(([label, amount], index) => (
-        <Card key={label} className={`one-rm-card rm-${index}`}>
-          <span className="stat-icon"><Dumbbell size={17} /></span>
-          <span className="eyebrow">{label}</span>
-          <strong>{Number(amount) > 0 ? `${amount} lbs` : '—'}</strong>
-        </Card>
-      ))}
-    </div>
+    <>
+      <div className="one-rm-cards">
+        {lifts.map(([field, label, name], index) => (
+          <Card key={field} className={`one-rm-card rm-${index}`}>
+            <span className="stat-icon"><Dumbbell size={17} /></span>
+            <span className="eyebrow">{label}</span>
+            <strong>{Number(profile?.[field]) > 0 ? `${profile[field]} lbs` : '—'}</strong>
+            <button className="one-rm-edit" aria-label={`Modifier le 1RM ${name}`} onClick={() => openEditor(field)}>
+              <Plus size={17} />
+            </button>
+          </Card>
+        ))}
+      </div>
+      {editingField && <div className="modal-backdrop">
+        <form className="card one-rm-dialog" role="dialog" aria-modal="true" aria-labelledby="one-rm-dialog-title" onSubmit={save}>
+          <h2 id="one-rm-dialog-title">Modifier le 1RM {lifts.find(([field]) => field === editingField)?.[2]}</h2>
+          <label>Poids maximal (lbs)<input type="number" min="0" step="2.5" autoFocus value={value} onChange={(event) => setValue(event.target.value)} placeholder="Non renseigné" /></label>
+          <p className="muted">Laissez vide ou entrez 0 pour afficher « — ».</p>
+          <ErrorMessage>{error}</ErrorMessage>
+          <div className="one-rm-dialog-actions">
+            <button type="button" className="button secondary" disabled={busy} onClick={() => setEditingField(null)}>Annuler</button>
+            <button className="button primary" disabled={busy}>{busy ? 'Enregistrement…' : 'Enregistrer'}</button>
+          </div>
+        </form>
+      </div>}
+    </>
   );
 }
 
@@ -486,11 +539,16 @@ function createWorkoutExercise(exercise) {
 
 function TrainScreen() {
   const navigate = useNavigate();
+  const profile = useAuthStore((state) => state.profile);
+  const refreshProfile = useAuthStore((state) => state.refreshProfile);
   const [query, setQuery] = useState('');
   const [group, setGroup] = useState('Tout');
   const [exercises, setExercises] = useState(exerciseCatalog);
   const [selectedProgramId, setSelectedProgramId] = useState(null);
   const [error, setError] = useState('');
+  useEffect(() => {
+    if (profile?.id) refreshProfile().catch((loadError) => setError(blankError(loadError)));
+  }, [profile?.id, refreshProfile]);
   useEffect(() => {
     let active = true;
     supabase.from('exercises').select('id,name,muscle_group').order('name').limit(200)
@@ -555,12 +613,12 @@ function TrainScreen() {
       <Card>
         <div className="section-heading"><div><h2>Bibliothèque d’exercices</h2><p className="muted">{exerciseCatalog.length} mouvements prêts à suivre</p></div></div>
         <label className="search-field"><Search size={18} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Rechercher un exercice" /></label>
-        <div className="chip-row">{muscleGroups.map((item) => <button key={item} className={`chip ${group === item ? 'selected' : ''}`} onClick={() => setGroup(item)}>{item}</button>)}</div>
+        <div className="chip-row">{muscleGroups.map((item) => <button key={item} data-group={item} className={`chip ${group === item ? 'selected' : ''}`} onClick={() => setGroup(item)}>{item}</button>)}</div>
         <ErrorMessage>{error}</ErrorMessage>
         <div className="exercise-list">{filtered.map((item) => (
           <div className="exercise-row" key={`${item.id}-${item.name}`}>
-            <span className="exercise-icon"><Dumbbell size={18} /></span>
-            <span className="exercise-info"><b>{item.name}</b><small>{item.muscle_group}</small></span>
+            <span className={`exercise-icon ${item.muscle_group === 'Étirement' ? 'stretch-icon' : ''}`}><Dumbbell size={18} /></span>
+            <span className="exercise-info"><b>{item.name}</b><small>{item.description ? `${item.muscle_group} · ${item.description}` : item.muscle_group}</small></span>
             <button className="icon-button accent-icon" aria-label={`Ajouter ${item.name}`} onClick={() => navigate('/workout', { state: { title: item.name, exercises: [item] } })}><Plus size={19} /></button>
           </div>
         ))}</div>
@@ -633,7 +691,7 @@ function WorkoutSessionScreen() {
   };
   if (showLibrary) {
     const list = exerciseCatalog.filter((item) => `${item.name} ${item.muscle_group}`.toLowerCase().includes(filter.toLowerCase()));
-    return <div className="page-stack"><PageTitle action={<button className="button secondary" onClick={() => setShowLibrary(false)}><ArrowLeft size={16} /> Retour</button>}>Ajouter un exercice</PageTitle><label className="search-field"><Search size={18} /><input value={filter} onChange={(event) => setFilter(event.target.value)} placeholder="Rechercher" /></label>{list.map((item) => <button key={item.id} className="exercise-row clickable" onClick={() => addExercise(item)}><Dumbbell size={18} /><span className="exercise-info"><b>{item.name}</b><small>{item.muscle_group}</small></span><Plus size={18} /></button>)}</div>;
+    return <div className="page-stack"><PageTitle action={<button className="button secondary" onClick={() => setShowLibrary(false)}><ArrowLeft size={16} /> Retour</button>}>Ajouter un exercice</PageTitle><label className="search-field"><Search size={18} /><input value={filter} onChange={(event) => setFilter(event.target.value)} placeholder="Rechercher" /></label>{list.map((item) => <button key={item.id} className="exercise-row clickable" onClick={() => addExercise(item)}><Dumbbell size={18} /><span className="exercise-info"><b>{item.name}</b><small>{item.description ? `${item.muscle_group} · ${item.description}` : item.muscle_group}</small></span><Plus size={18} /></button>)}</div>;
   }
   return (
     <div className="page-stack">
@@ -824,6 +882,7 @@ function YouScreen() {
     <div className="page-stack">
       <PageTitle action={<Link className="icon-button" to="/integrations" aria-label="Réglages"><Settings size={19} /></Link>}>Profil</PageTitle>
       <Card className="profile-card"><Avatar src={profile.avatar_url} name={profile.display_name} size={76} /><div className="profile-main"><h2>{profile.display_name || 'Athlète Axia'}</h2><p className="muted">@{profile.username}</p>{profile.bio && <p>{profile.bio}</p>}<div className="profile-counts"><b>{followers}</b> abonnés <b>{following}</b> abonnements</div></div><input ref={avatarInput} type="file" accept="image/jpeg,image/png,image/webp" hidden onChange={uploadAvatar} /><div className="profile-actions"><button className="button secondary" disabled={avatarBusy} onClick={() => avatarInput.current?.click()}><Camera size={16} />{avatarBusy ? 'Envoi…' : 'Changer la photo'}</button><button className="button secondary" onClick={() => setEdit(!edit)}>Modifier</button></div></Card>
+      <GymBroSection profile={profile} refreshProfile={refreshProfile} />
       {edit && <Card className="stack"><label>Nom affiché<input value={editName} onChange={(event) => setEditName(event.target.value)} /></label><label>Bio<textarea value={editBio} onChange={(event) => setEditBio(event.target.value)} maxLength={160} /></label><button className="button primary" disabled={busy} onClick={saveProfile}>{busy ? 'Enregistrement…' : 'Enregistrer'}</button></Card>}
       <div className="stat-grid"><Stat label="Séances" value={workouts.length} icon={<Dumbbell />} /><Stat label="Temps" value={`${Math.floor(totalMinutes / 60)} h`} icon={<Clock3 />} /><Stat label="Volume" value={`${volume.toLocaleString('fr-CA')} lbs`} icon={<BarChart3 />} /><Stat label="Streak" value={`${streak} j`} icon={<Flame />} /></div>
       <Card><div className="section-heading"><div><h2>Progression de force</h2><p className="muted">Estimation 1RM par semaine · lbs</p></div></div><StrengthChart points={points} /><ErrorMessage>{chartError}</ErrorMessage></Card>
@@ -836,6 +895,110 @@ function YouScreen() {
       <ErrorMessage>{error}</ErrorMessage>
       <button className="button secondary" onClick={() => signOut().catch((signOutError) => setError(blankError(signOutError)))}><LogOut size={16} /> Se déconnecter</button>
     </div>
+  );
+}
+
+function GymBroSection({ profile, refreshProfile }) {
+  const [gymBro, setGymBro] = useState(null);
+  const [query, setQuery] = useState('');
+  const [results, setResults] = useState([]);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [searching, setSearching] = useState(false);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    if (!profile.gym_bro_id) return () => { active = false; };
+    supabase.from('profiles').select('id,display_name,username,avatar_url')
+      .eq('id', profile.gym_bro_id).maybeSingle()
+      .then(({ data, error: loadError }) => {
+        if (loadError) throw loadError;
+        if (active) setGymBro(data);
+      })
+      .catch((loadError) => { if (active) setError(blankError(loadError)); });
+    return () => { active = false; };
+  }, [profile.gym_bro_id]);
+
+  useEffect(() => {
+    let active = true;
+    const timer = setTimeout(async () => {
+      const term = query.trim().replace(/^@/, '').replace(/[^\p{L}\p{N}_]/gu, '');
+      if (term.length < 2 || !searchOpen) {
+        setResults([]);
+        setSearching(false);
+        return;
+      }
+      setSearching(true);
+      try {
+        const { data, error: searchError } = await supabase.from('profiles')
+          .select('id,display_name,username,avatar_url')
+          .ilike('username', `%${term}%`).neq('id', profile.id).limit(8);
+        if (!active) return;
+        if (searchError) {
+          setError(blankError(searchError));
+          setResults([]);
+        } else setResults(data || []);
+      } catch (searchError) {
+        if (active) {
+          setError(blankError(searchError));
+          setResults([]);
+        }
+      } finally {
+        if (active) setSearching(false);
+      }
+    }, 250);
+    return () => { active = false; clearTimeout(timer); };
+  }, [profile.id, query, searchOpen]);
+
+  const updateGymBro = async (member) => {
+    setBusy(true);
+    setError('');
+    try {
+      const { error: updateError } = await supabase.from('profiles')
+        .update({ gym_bro_id: member?.id || null }).eq('id', profile.id);
+      if (updateError) throw updateError;
+      setGymBro(member || null);
+      setQuery('');
+      setResults([]);
+      setSearchOpen(false);
+      await refreshProfile();
+    } catch (saveError) {
+      setError(blankError(saveError));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Card className="gym-bro-card">
+      <div className="section-heading">
+        <div>
+          <h2>GymBro</h2>
+          {gymBro
+            ? <p>GymBro : <Link className="gym-bro-link" to={`/u/${gymBro.id}`}>@{gymBro.username}</Link></p>
+            : <p className="muted">GymBro : Aucun</p>}
+        </div>
+        <button className="button secondary" disabled={busy} onClick={() => setSearchOpen((open) => !open)}>
+          {gymBro ? 'Changer' : 'Ajouter un GymBro'}
+        </button>
+      </div>
+      {gymBro && <button className="link-button gym-bro-remove" disabled={busy} onClick={() => updateGymBro(null)}>Retirer le GymBro</button>}
+      {searchOpen && <div className="gym-bro-search">
+        <label htmlFor="gym-bro-username">Rechercher un nom d’utilisateur</label>
+        <input id="gym-bro-username" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="@jeanmarc" autoCapitalize="none" />
+        {searching && <small className="muted">Recherche…</small>}
+        {!searching && query.trim().length >= 2 && results.length === 0 && !error && <small className="muted">Aucun utilisateur trouvé.</small>}
+        {results.length > 0 && <div className="gym-bro-results">{results.map((member) => (
+          <button type="button" key={member.id} disabled={busy} onClick={() => updateGymBro(member)}>
+            <Avatar src={member.avatar_url} name={member.display_name || member.username} size={34} />
+            <span><b>{member.display_name || member.username}</b><small>@{member.username}</small></span>
+            <Plus size={17} />
+          </button>
+        ))}</div>}
+      </div>}
+      <ErrorMessage>{error}</ErrorMessage>
+    </Card>
   );
 }
 

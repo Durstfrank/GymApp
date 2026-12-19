@@ -30,12 +30,31 @@ const items = [
   ['Mollets', 'Extensions mollets à la presse'], ['Mollets', 'Extensions mollets unilatérales'],
   ['Cardio', 'Course sur tapis'], ['Cardio', 'Vélo stationnaire'], ['Cardio', 'Rameur'],
   ['Cardio', 'Marche inclinée'], ['Cardio', 'Corde à sauter'], ['Cardio', 'Burpees'],
+  ['Étirement', 'Étirement des ischio-jambiers debout', '20–30 s par côté'],
+  ['Étirement', 'Étirement des ischio-jambiers assis', '20–30 s par côté'],
+  ['Étirement', 'Étirement des quadriceps debout', '20–30 s par côté'],
+  ['Étirement', 'Étirement des fléchisseurs de hanche', '20–30 s par côté'],
+  ['Étirement', 'Étirement du piriforme (figure 4)', '20–30 s par côté'],
+  ['Étirement', 'Étirement des adducteurs (papillon)', '30 s'],
+  ['Étirement', 'Étirement des mollets au mur', '20–30 s par côté'],
+  ['Étirement', 'Étirement des pectoraux au cadre de porte', '20–30 s par côté'],
+  ['Étirement', 'Étirement croisé de l’épaule', '20–30 s par côté'],
+  ['Étirement', 'Étirement des triceps au-dessus de la tête', '20–30 s par côté'],
+  ['Étirement', 'Étirement du grand dorsal au mur', '20–30 s par côté'],
+  ['Étirement', 'Posture de l’enfant (dos)', '30–45 s'],
+  ['Étirement', 'Rotation thoracique au sol', '8 répétitions par côté'],
+  ['Étirement', 'Étirement du cobra (abdominaux)', '20–30 s'],
+  ['Étirement', 'Étirement latéral du cou', '15–20 s par côté'],
+  ['Étirement', 'Étirement des fléchisseurs du poignet', '20 s par côté'],
+  ['Étirement', 'Étirement des extenseurs du poignet', '20 s par côté'],
+  ['Étirement', 'Torsion allongée du dos', '20–30 s par côté'],
 ];
 
-export const exerciseCatalog = items.map(([muscle_group, name], index) => ({
+export const exerciseCatalog = items.map(([muscle_group, name, description], index) => ({
   id: `axia-${index + 1}`,
   name,
   muscle_group,
+  ...(description ? { description } : {}),
 }));
 
 export const muscleGroups = ['Tout', ...new Set(exerciseCatalog.map((exercise) => exercise.muscle_group))];
