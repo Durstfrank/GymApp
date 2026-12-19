@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Image, Pressable, ScrollView, Text, View } from 'react-native';
+import { Pressable, ScrollView, Text, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../context/AuthContext';
@@ -63,9 +63,7 @@ export default function StoryBar() {
               style={{ alignItems: 'center', width: 66 }}
             >
               <View style={{ borderWidth: 2, borderColor: colors.accent, borderRadius: 36, padding: 3 }}>
-                {first.profile?.avatar_url
-                  ? <Image source={{ uri: first.profile.avatar_url }} style={{ width: 54, height: 54, borderRadius: 27 }} />
-                  : <Avatar name={first.profile?.display_name} size={54} />}
+                <Avatar uri={first.profile?.avatar_url} name={first.profile?.display_name} size={54} />
               </View>
               <Text numberOfLines={1} style={{ color: colors.muted, fontSize: 11, marginTop: 5 }}>
                 {first.profile?.display_name || 'Sportif'}

@@ -1,6 +1,6 @@
 import * as ImageManipulator from 'expo-image-manipulator';
 import * as ImagePicker from 'expo-image-picker';
-import { supabase } from './supabase';
+import { uploadMedia } from './mediaStorage';
 
 async function prepareImage(uri) {
   const result = await ImageManipulator.manipulateAsync(
@@ -41,11 +41,5 @@ export async function uploadImage(uri, folder, userId) {
   const response = await fetch(uri);
   if (!response.ok) throw new Error('Impossible de lire la photo sélectionnée.');
   const blob = await response.blob();
-  const path = `${folder}/${userId}/${Date.now()}.jpg`;
-  const { error } = await supabase.storage
-    .from('media')
-    .upload(path, blob, { contentType: 'image/jpeg', upsert: false });
-  if (error) throw error;
-  const { data } = supabase.storage.from('media').getPublicUrl(path);
-  return data.publicUrl;
+  return uploadMedia(blob, folder, userId);
 }

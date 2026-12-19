@@ -1,5 +1,7 @@
 import { ActivityIndicator, Image, Pressable, SafeAreaView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { useEffect, useState } from 'react';
 import { StatusBar } from 'expo-status-bar';
+import { isStoredMedia, MEDIA_URL_REFRESH_MS, resolveMediaUrl } from '../lib/mediaStorage';
 
 export const colors = {
   background: '#0d0d0f',
@@ -72,10 +74,53 @@ export function Button({ title, onPress, secondary, disabled, style }) {
 export function Card({ children, style }) {
   return <View style={[styles.card, style]}>{children}</View>;
 }
+function useMediaUri(uri) {
+  const [media, setMedia] = useState({ source: null, uri: '', error: '' });
+  useEffect(() => {
+    let active = true;
+    let refreshTimer;
+    const resolve = async () => {
+      try {
+        const signedUri = await resolveMediaUrl(uri);
+        if (!active) return;
+        setMedia({ source: uri, uri: signedUri, error: '' });
+        if (isStoredMedia(uri)) refreshTimer = setTimeout(resolve, MEDIA_URL_REFRESH_MS);
+      } catch (error) {
+        if (active) setMedia({ source: uri, uri: '', error: error.message || 'Média indisponible.' });
+      }
+    };
+    resolve();
+    return () => {
+      active = false;
+      clearTimeout(refreshTimer);
+    };
+  }, [uri]);
+  return media.source === uri ? media : { uri: '', error: '' };
+}
+
+export function MediaImage({ uri, style, resizeMode = 'cover' }) {
+  const { uri: resolvedUri, error } = useMediaUri(uri);
+  const [failedUri, setFailedUri] = useState(null);
+  const imageError = Boolean(resolvedUri) && failedUri === resolvedUri;
+  if (!uri) return null;
+  if (error || imageError) {
+    return (
+      <View accessibilityLabel={`Média indisponible${error ? ` : ${error}` : ''}`} style={[style, styles.mediaFallback]}>
+        <Text style={styles.mediaFallbackText}>Média indisponible</Text>
+      </View>
+    );
+  }
+  if (!resolvedUri) return <View style={[style, { backgroundColor: colors.card }]} />;
+  return <Image source={{ uri: resolvedUri }} style={style} resizeMode={resizeMode} onError={() => setFailedUri(resolvedUri)} />;
+}
+
 
 export function Avatar({ uri, name, size = 42 }) {
-  if (uri) {
-    return <Image source={{ uri }} style={{ width: size, height: size, borderRadius: size / 2, backgroundColor: colors.border }} />;
+  const { uri: resolvedUri } = useMediaUri(uri);
+  const [failedUri, setFailedUri] = useState(null);
+  const imageError = Boolean(resolvedUri) && failedUri === resolvedUri;
+  if (resolvedUri && !imageError) {
+    return <Image source={{ uri: resolvedUri }} style={{ width: size, height: size, borderRadius: size / 2, backgroundColor: colors.border }} onError={() => setFailedUri(resolvedUri)} />;
   }
   return (
     <View style={[styles.avatarFallback, { width: size, height: size, borderRadius: size / 2 }]}>
@@ -133,6 +178,8 @@ const styles = StyleSheet.create({
   secondaryText: { color: colors.text },
   disabled: { opacity: 0.5 },
   pressed: { opacity: 0.75 },
+  mediaFallback: { alignItems: 'center', justifyContent: 'center', backgroundColor: colors.card },
+  mediaFallbackText: { color: colors.muted, fontSize: 12, textAlign: 'center' },
   card: { backgroundColor: colors.card, borderRadius: 16, padding: 14, marginBottom: 12, borderWidth: 1, borderColor: colors.border },
   avatarFallback: { alignItems: 'center', justifyContent: 'center', backgroundColor: colors.accent },
   error: { color: '#ff7665', marginVertical: 8, lineHeight: 20 },

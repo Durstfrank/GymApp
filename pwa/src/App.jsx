@@ -9,7 +9,7 @@ import {
 import { supabase } from './lib/supabase';
 import { useAuthStore } from './lib/authStore';
 import { estimatedOneRm, suggestedWeight } from './lib/strength';
-import { fileToDataUrl, uploadMedia } from './lib/media';
+import { fileToDataUrl, isStoredMedia, MEDIA_URL_REFRESH_MS, resolveMediaUrl, uploadMedia } from './lib/media';
 import { exerciseCatalog, muscleGroups } from './lib/catalog';
 
 const blankError = (error) => error?.message || 'Une erreur est survenue.';
@@ -22,10 +22,50 @@ const timeAgo = (value) => {
 };
 const initials = (value = '?') => value.slice(0, 1).toUpperCase();
 
+function useMediaUrl(src) {
+  const [media, setMedia] = useState({ url: '', error: '' });
+  useEffect(() => {
+    let active = true;
+    let refreshTimer;
+    const resolve = async () => {
+      try {
+        const url = await resolveMediaUrl(src);
+        if (!active) return;
+        setMedia({ url, error: '' });
+        if (isStoredMedia(src)) refreshTimer = setTimeout(resolve, MEDIA_URL_REFRESH_MS);
+      } catch (error) {
+        if (active) setMedia({ url: '', error: blankError(error) });
+      }
+    };
+    setMedia({ url: '', error: '' });
+    resolve();
+    return () => {
+      active = false;
+      clearTimeout(refreshTimer);
+    };
+  }, [src]);
+  return media;
+}
+
+function MediaImage({ src, alt = '', ...props }) {
+  const { url, error } = useMediaUrl(src);
+  if (error) return <span className={`media-error ${props.className || ''}`} role="img" aria-label={`${alt || 'Média'} : ${error}`}>Média indisponible</span>;
+  if (!url) return <span className={`media-pending ${props.className || ''}`} aria-hidden="true" />;
+  return <img {...props} src={url} alt={alt} />;
+}
+
+function MediaVideo({ src, ...props }) {
+  const { url, error } = useMediaUrl(src);
+  if (error) return <span className={`media-error ${props.className || ''}`} role="img" aria-label={`Vidéo : ${error}`}>Vidéo indisponible</span>;
+  if (!url) return <span className={`media-pending ${props.className || ''}`} aria-hidden="true" />;
+  return <video {...props} src={url} />;
+}
+
 function Avatar({ src, name, size = 42 }) {
-  return src
-    ? <img className="avatar" style={{ width: size, height: size }} src={src} alt="" />
-    : <span className="avatar avatar-fallback" style={{ width: size, height: size }}>{initials(name)}</span>;
+  const { url, error } = useMediaUrl(src);
+  return url
+    ? <img className="avatar" style={{ width: size, height: size }} src={url} alt="" />
+    : <span className="avatar avatar-fallback" style={{ width: size, height: size }} title={error || undefined}>{initials(name)}</span>;
 }
 
 function SplashScreen() {
@@ -367,7 +407,7 @@ function PostCard({ post, liked, onLike, showActions = true }) {
         <Link to={`/u/${post.user_id}`} className="identity"><Avatar src={post.avatar_url} name={post.display_name || post.username} /><span><b>{post.display_name || post.username || 'Athlète'}</b><small>@{post.username} · {timeAgo(post.created_at)}</small></span></Link>
         <button className="icon-button" aria-label="Plus"><MoreHorizontal size={20} /></button>
       </header>
-      {post.photo_url && <div className="post-photo-wrap"><img className="post-photo" src={post.photo_url} alt="Publication Axia" />{post.selfie_url && <img className="post-selfie" src={post.selfie_url} alt="Selfie de séance" />}</div>}
+      {post.photo_url && <div className="post-photo-wrap"><MediaImage className="post-photo" src={post.photo_url} alt="Publication Axia" />{post.selfie_url && <MediaImage className="post-selfie" src={post.selfie_url} alt="Selfie de séance" />}</div>}
       {post.caption && <p className="post-caption"><b>{post.username}</b> {post.caption}</p>}
       {post.music_title && <p className="post-meta">♫ {post.music_title}{post.music_artist ? ` — ${post.music_artist}` : ''}</p>}
       {showActions && <>
@@ -874,7 +914,7 @@ function PublicProfileScreen() {
       <Card className="profile-card"><Avatar src={profile.avatar_url} name={profile.display_name} size={76} /><div className="profile-main"><h2>{profile.display_name}</h2><p className="muted">@{profile.username}</p><div className="profile-counts"><b>{counts.followers}</b> abonnés <b>{counts.following}</b> abonnements</div></div>{ownProfile.id !== id && <><button className={`button ${following ? 'secondary' : 'primary'}`} onClick={toggleFollow}>{following ? 'Abonné ✓' : 'Suivre'}</button><Link className="button secondary" to={`/inbox/${id}`} aria-label="Envoyer un message"><MessageSquare size={17} /> Message</Link></>}</Card>
       <div className="tabs">{['Activités', 'Photos', 'Stats'].map((item) => <button key={item} className={tab === item ? 'active' : ''} onClick={() => setTab(item)}>{item}</button>)}</div>
       {tab === 'Activités' && <>{posts.map((post) => <PostCard key={post.id} post={post} showActions={false} />)}{workouts.map((workout) => <Card className="workout-history" key={workout.id}><Dumbbell size={18} /><div><b>{workout.title}</b><small>{workout.duration_min || 0} min · {new Date(workout.created_at).toLocaleDateString('fr-FR')}</small></div></Card>)}</>}
-      {tab === 'Photos' && <div className="photo-grid">{posts.filter((post) => post.photo_url).map((post) => <img key={post.id} src={post.photo_url} alt="" />)}</div>}
+      {tab === 'Photos' && <div className="photo-grid">{posts.filter((post) => post.photo_url).map((post) => <MediaImage key={post.id} src={post.photo_url} alt="" />)}</div>}
       {tab === 'Stats' && <Card><div className="stat-grid"><Stat label="Séances" value={workouts.length} icon={<Dumbbell />} /><Stat label="Bench" value={`${profile.bench_1rm || 0} lbs`} icon={<Activity />} /><Stat label="Deadlift" value={`${profile.deadlift_1rm || 0} lbs`} icon={<Activity />} /><Stat label="Squat" value={`${profile.squat_1rm || 0} lbs`} icon={<Activity />} /></div><StrengthChart points={points} /><ErrorMessage>{chartError}</ErrorMessage></Card>}
       {error && <ErrorMessage>{error}</ErrorMessage>}
     </div>
@@ -1133,8 +1173,8 @@ function StoryViewerScreen() {
   return <div className="story-viewer">
     <div className="story-progress">{currentGroup.stories.map((item, index) => <span key={item.id}><i className={index < storyIndex ? 'done' : index === storyIndex ? 'current' : ''} /></span>)}</div>
     <header className="story-owner"><Avatar src={currentGroup.profile.avatar_url} name={currentGroup.profile.display_name} size={35} /><b>{currentGroup.profile.display_name || currentGroup.profile.username}</b><small>{timeAgo(story.created_at)}</small><button className="icon-button light" onClick={() => navigate('/')}><X size={21} /></button></header>
-    {story.media_type === 'video' ? <video key={story.id} src={story.media_url} autoPlay playsInline className="story-media" /> : <img key={story.id} className="story-media" src={story.media_url} alt="Story" />}
-    {story.selfie_url && <img className="story-selfie" src={story.selfie_url} alt="Selfie de story" />}
+    {story.media_type === 'video' ? <MediaVideo key={story.id} src={story.media_url} autoPlay playsInline className="story-media" /> : <MediaImage key={story.id} className="story-media" src={story.media_url} alt="Story" />}
+    {story.selfie_url && <MediaImage className="story-selfie" src={story.selfie_url} alt="Selfie de story" />}
     <button className="story-tap left" aria-label="Story précédente" onClick={() => advance(-1)} /><button className="story-tap right" aria-label="Story suivante" onClick={() => advance(1)} />
   </div>;
 }
@@ -1361,5 +1401,5 @@ function ConversationThreadScreen() {
     } catch (sendError) { setError(blankError(sendError)); }
     finally { setBusy(false); }
   };
-  return <div className="page-stack"><PageTitle action={<Link className="button secondary" to="/inbox"><ArrowLeft size={16} /> Messages</Link>}>{person?.display_name || person?.username || 'Conversation'}</PageTitle><div className="message-list">{messages.map((message) => <div key={message.id} className={`message-bubble ${message.sender_id === profile.id ? 'own' : ''}`}>{message.image_url && <div className="message-image"><img src={message.image_url} alt="Photo envoyée" />{message.selfie_url && <img src={message.selfie_url} alt="Selfie" />}</div>}{message.body && <p>{message.body}</p>}<small>{new Date(message.created_at).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}</small></div>)}</div>{photo && <div className="file-selected"><img src={URL.createObjectURL(photo)} alt="Aperçu" /><button className="icon-button" onClick={() => setPhoto(null)}><X size={16} /></button></div>}<form className="comment-form" onSubmit={send}><input ref={fileRef} type="file" accept="image/*" capture="environment" hidden onChange={(event) => setPhoto(event.target.files?.[0] || null)} /><button type="button" className="icon-button" onClick={() => fileRef.current?.click()} aria-label="Photo"><Camera size={19} /></button><input value={text} onChange={(event) => setText(event.target.value)} placeholder="Écrire un message…" /><button className="button primary" disabled={busy || (!text.trim() && !photo)}><Send size={17} /></button></form><ErrorMessage>{error}</ErrorMessage></div>;
+  return <div className="page-stack"><PageTitle action={<Link className="button secondary" to="/inbox"><ArrowLeft size={16} /> Messages</Link>}>{person?.display_name || person?.username || 'Conversation'}</PageTitle><div className="message-list">{messages.map((message) => <div key={message.id} className={`message-bubble ${message.sender_id === profile.id ? 'own' : ''}`}>{message.image_url && <div className="message-image"><MediaImage src={message.image_url} alt="Photo envoyée" />{message.selfie_url && <MediaImage src={message.selfie_url} alt="Selfie" />}</div>}{message.body && <p>{message.body}</p>}<small>{new Date(message.created_at).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}</small></div>)}</div>{photo && <div className="file-selected"><img src={URL.createObjectURL(photo)} alt="Aperçu" /><button className="icon-button" onClick={() => setPhoto(null)}><X size={16} /></button></div>}<form className="comment-form" onSubmit={send}><input ref={fileRef} type="file" accept="image/*" capture="environment" hidden onChange={(event) => setPhoto(event.target.files?.[0] || null)} /><button type="button" className="icon-button" onClick={() => fileRef.current?.click()} aria-label="Photo"><Camera size={19} /></button><input value={text} onChange={(event) => setText(event.target.value)} placeholder="Écrire un message…" /><button className="button primary" disabled={busy || (!text.trim() && !photo)}><Send size={17} /></button></form><ErrorMessage>{error}</ErrorMessage></div>;
 }

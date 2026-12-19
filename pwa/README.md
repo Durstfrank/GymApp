@@ -11,7 +11,7 @@ Copy `.env.example` to `.env.local` to override the public Supabase URL or publi
 
 ## Supabase setup
 
-Run the SQL files in `supabase/migrations/` in filename order in the Supabase SQL Editor. They add 1RM profile columns, story media metadata, invitation-only signup enforcement, 15 one-use invite codes, RLS-protected private messages, gym presence, and private contact discovery.
+Run the SQL files in `supabase/migrations/` in filename order in the Supabase SQL Editor. They add 1RM profile columns, story media metadata, invitation-only signup enforcement, 15 one-use invite codes, RLS-protected private messages, gym presence, private contact discovery, and private media storage with signed URLs. The third migration converts existing media URLs to storage paths and makes message images readable only by conversation participants.
 
 In Supabase Authentication settings, allow the GitHub Pages callback URL `https://durstfrank.github.io/GymApp/` and enable email confirmation. The invitation is atomically consumed by a database trigger when a new Auth user is created.
 

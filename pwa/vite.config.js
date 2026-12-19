@@ -30,6 +30,11 @@ export default defineConfig({
         globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2}'],
         runtimeCaching: [
           {
+            urlPattern: ({ url }) => url.hostname.endsWith('.supabase.co')
+              && url.pathname.includes('/storage/v1/object/sign/media/'),
+            handler: 'NetworkOnly',
+          },
+          {
             urlPattern: /^https:\/\/.*\.(?:png|jpg|jpeg|webp|gif|avif)(?:\?.*)?$/i,
             handler: 'StaleWhileRevalidate',
             options: {

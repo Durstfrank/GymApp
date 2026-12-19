@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Image, Text, View } from 'react-native';
+import { Text, View } from 'react-native';
 import { useAuth } from '../context/AuthContext';
 import { useSocial } from '../context/SocialContext';
 import { supabase } from '../lib/supabase';
-import { Button, Card, colors, ErrorText, formatCount, Heading, Loading, Pill, Screen } from '../components/ui';
+import { Button, Card, colors, ErrorText, formatCount, Heading, Loading, MediaImage, Pill, Screen } from '../components/ui';
 
 export default function PublicProfileScreen({ route }) {
   const { userId } = route.params;
@@ -70,7 +70,7 @@ export default function PublicProfileScreen({ route }) {
   const ownProfile = session?.user?.id === userId;
   return (
     <Screen scroll>
-      {profile?.avatar_url ? <Image source={{ uri: profile.avatar_url }} style={{ width: 92, height: 92, borderRadius: 46, marginBottom: 14 }} /> : null}
+      {profile?.avatar_url ? <MediaImage uri={profile.avatar_url} style={{ width: 92, height: 92, borderRadius: 46, marginBottom: 14 }} /> : null}
       <Heading style={{ marginBottom: 4 }}>{profile?.display_name || 'Profil'}</Heading>
       <Text style={{ color: colors.muted }}>@{profile?.username}</Text>
       {profile?.bio ? <Text style={{ color: colors.text, marginTop: 10 }}>{profile.bio}</Text> : null}
@@ -95,10 +95,10 @@ export default function PublicProfileScreen({ route }) {
         </Card>
       ) : tab === 'Photos' ? (
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 4 }}>
-          {posts.filter((post) => post.photo_url).map((post) => <Image key={post.id} source={{ uri: post.photo_url }} style={{ width: '32%', aspectRatio: 1 }} />)}
+          {posts.filter((post) => post.photo_url).map((post) => <MediaImage key={post.id} uri={post.photo_url} style={{ width: '32%', aspectRatio: 1 }} />)}
         </View>
       ) : posts.map((post) => (
-        <Card key={post.id}><Text style={{ color: colors.text }}>{post.caption || 'Publication'}</Text>{post.photo_url ? <Image source={{ uri: post.photo_url }} style={{ width: '100%', aspectRatio: 1, marginTop: 10, borderRadius: 10 }} /> : null}</Card>
+        <Card key={post.id}><Text style={{ color: colors.text }}>{post.caption || 'Publication'}</Text>{post.photo_url ? <MediaImage uri={post.photo_url} style={{ width: '100%', aspectRatio: 1, marginTop: 10, borderRadius: 10 }} /> : null}</Card>
       ))}
       {tab === 'Activités' ? workouts.map((workout) => <Card key={workout.id}><Text style={{ color: colors.text, fontWeight: '700' }}>{workout.title}</Text><Text style={{ color: colors.muted }}>{workout.duration_min || 0} min · {new Date(workout.created_at).toLocaleDateString('fr-FR')}</Text></Card>) : null}
     </Screen>

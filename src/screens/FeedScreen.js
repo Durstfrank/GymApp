@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useState } from 'react';
-import { FlatList, Image, Pressable, RefreshControl, Share, Text, View } from 'react-native';
+import { FlatList, Pressable, RefreshControl, Share, Text, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import { supabase } from '../lib/supabase';
 import StoryBar from '../components/StoryBar';
-import { Avatar, Card, colors, ErrorText, formatCount, formatRelative, Heading, Loading, Screen } from '../components/ui';
+import { Avatar, Card, colors, ErrorText, formatCount, formatRelative, Heading, Loading, MediaImage, Screen } from '../components/ui';
 import { useSocial } from '../context/SocialContext';
 import { useNotifications } from '../context/NotificationsContext';
+import { resolveMediaUrl } from '../lib/mediaStorage';
 
 export default function FeedScreen() {
   const navigation = useNavigation();
@@ -50,6 +51,15 @@ export default function FeedScreen() {
       setError(likeError.message);
     }
   };
+  const sharePost = async (post) => {
+    try {
+      const photoUrl = post.photo_url ? await resolveMediaUrl(post.photo_url) : '';
+      await Share.share({ message: `${post.caption || 'Axia'} ${photoUrl}`.trim() });
+    } catch (shareError) {
+      setError(shareError.message);
+    }
+  };
+
 
   const renderPost = ({ item }) => {
     const liked = myLikes.has(item.id);
@@ -64,15 +74,15 @@ export default function FeedScreen() {
         </Pressable>
         {item.photo_url ? (
           <View>
-            <Image source={{ uri: item.photo_url }} style={{ width: '100%', aspectRatio: 1 }} resizeMode="cover" />
-            {item.selfie_url ? <Image source={{ uri: item.selfie_url }} style={{ position: 'absolute', right: 12, bottom: 12, width: 82, height: 82, borderRadius: 16, borderWidth: 2, borderColor: colors.text }} /> : null}
+            <MediaImage uri={item.photo_url} style={{ width: '100%', aspectRatio: 1 }} />
+            {item.selfie_url ? <MediaImage uri={item.selfie_url} style={{ position: 'absolute', right: 12, bottom: 12, width: 82, height: 82, borderRadius: 16, borderWidth: 2, borderColor: colors.text }} /> : null}
           </View>
         ) : null}
         <View style={{ padding: 12 }}>
           <View style={{ flexDirection: 'row', gap: 18, marginBottom: 8 }}>
             <Pressable onPress={() => like(item)}><Text style={{ color: liked ? colors.accent : colors.text, fontSize: 18 }}>♥ {formatCount(item.likes_count)}</Text></Pressable>
             <Pressable onPress={() => navigation.navigate('Comments', { postId: item.id, postUserId: item.user_id })}><Text style={{ color: colors.text, fontSize: 18 }}>💬 {formatCount(item.comments_count)}</Text></Pressable>
-            <Pressable onPress={() => Share.share({ message: `${item.caption || 'GymSocial'} ${item.photo_url || ''}` })}><Text style={{ color: colors.text, fontSize: 18 }}>↗</Text></Pressable>
+            <Pressable onPress={() => sharePost(item)}><Text style={{ color: colors.text, fontSize: 18 }}>↗</Text></Pressable>
           </View>
           {item.caption ? <Text style={{ color: colors.text, lineHeight: 20 }}><Text style={{ fontWeight: '700' }}>{item.username} </Text>{item.caption}</Text> : null}
           {item.music_title ? <Text style={{ color: colors.muted, marginTop: 8 }}>♫ {item.music_title}{item.music_artist ? ` — ${item.music_artist}` : ''}</Text> : null}

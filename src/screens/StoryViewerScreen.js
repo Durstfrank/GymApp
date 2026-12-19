@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
-import { Animated, Image, Pressable, Text, View } from 'react-native';
-import { colors } from '../components/ui';
+import { Animated, Pressable, Text, View } from 'react-native';
+import { colors, MediaImage } from '../components/ui';
 
 export default function StoryViewerScreen({ route, navigation }) {
   const stories = route.params?.userStories || [];
@@ -24,7 +24,7 @@ export default function StoryViewerScreen({ route, navigation }) {
   if (!current) return null;
   return (
     <View style={{ flex: 1, backgroundColor: '#000' }}>
-      <Image source={{ uri: current.media_url }} style={{ width: '100%', height: '100%' }} resizeMode="contain" />
+      <MediaImage uri={current.media_url} style={{ width: '100%', height: '100%' }} resizeMode="contain" />
       <View style={{ position: 'absolute', top: 45, left: 12, right: 12, flexDirection: 'row', gap: 4 }}>
         {stories.map((story, position) => (
           <View key={story.id} style={{ flex: 1, height: 3, backgroundColor: '#666', overflow: 'hidden' }}>
