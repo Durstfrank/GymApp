@@ -2,9 +2,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, NavLink as RouterNavLink, Navigate, Outlet, Route, Routes, useLocation, useNavigate, useParams } from 'react-router-dom';
 import {
   Activity, ArrowLeft, ArrowUpRight, Bell, Camera, Check, ChevronDown, ChevronRight, CircleHelp,
-  Clock3, Dumbbell, Flame, Grid3x3, Heart, ImagePlus, LogOut, MapPin, MessageCircle, MessageSquare,
-  MoreHorizontal, Plus, Search, Send, Settings, Share2, Shield, Sparkles, Timer,
-  UserPlus, Users, X, Zap, BarChart3, Play, RefreshCw, Trophy,
+  Clock3, Dumbbell, Flame, Folder, FolderPlus, Grid3x3, Heart, ImagePlus, LogOut, MapPin,
+  MessageCircle, MessageSquare, MoreHorizontal, Pencil, Plus, Search, Send, Settings, Share2,
+  Shield, Sparkles, Timer, Trash2, UserPlus, Users, X, Zap, BarChart3, Play, RefreshCw, Trophy,
 } from 'lucide-react';
 import { supabase } from './lib/supabase';
 import { useAuthStore } from './lib/authStore';
@@ -16,6 +16,7 @@ import { programs } from './data/programs';
 
 const blankError = (error) => error?.message || 'Une erreur est survenue.';
 const customProgramsStorageKey = (userId) => `axia-custom-programs:${userId}`;
+const customProgramCategoriesStorageKey = (userId) => `axia-program-categories:${userId}`;
 const customProgramTypes = [
   { id: 'force', label: 'Force', category: 'force', sets: 5, reps: '5', rest_seconds: 180 },
   { id: 'endurance', label: 'Endurance', category: 'endurance', sets: 3, reps: '15-20', rest_seconds: 45 },
@@ -38,13 +39,31 @@ const recommendedExerciseNames = {
   hypertrophie: ['Développé couché barre', 'Squat barre', 'Soulevé de terre roumain', 'Presse à cuisses', 'Élévations latérales', 'Écarté à la poulie', 'Curl barre EZ', 'Curl haltères alterné', 'Extension triceps à la poulie', 'Leg extension', 'Leg curl assis', 'Hip thrust'],
   pliometrie: ['Burpees', 'Corde à sauter', 'Pompes', 'Fentes marchées', 'Fentes bulgares', 'Step-up', 'Squat barre'],
 };
+const recommendedExercisesByMuscleGroup = {
+  Pectoraux: ['Développé couché barre', 'Développé incliné haltères', 'Pompes', 'Écarté à la poulie'],
+  Dos: ['Soulevé de terre', 'Tractions pronation', 'Rowing barre', 'Tirage vertical poitrine'],
+  Épaules: ['Développé militaire', 'Élévations latérales', 'Face pull', 'Oiseau avec haltères'],
+  Biceps: ['Curl barre EZ', 'Curl haltères alterné', 'Curl marteau'],
+  Triceps: ['Extension triceps à la poulie', 'Extension corde au-dessus de la tête', 'Dips triceps'],
+  Jambes: ['Squat barre', 'Presse à cuisses', 'Soulevé de terre roumain', 'Fentes marchées'],
+  Fessiers: ['Hip thrust', 'Pont fessier', 'Abduction de hanche'],
+  Abdos: ['Planche', 'Crunch à la poulie', 'Relevés de jambes suspendu'],
+  Mollets: ['Extensions mollets debout', 'Extensions mollets assis'],
+  Cardio: ['Course sur tapis', 'Vélo stationnaire', 'Rameur', 'Corde à sauter'],
+  Étirement: ['Étirement des ischio-jambiers debout', 'Étirement des quadriceps debout', 'Étirement des fléchisseurs de hanche', 'Étirement des pectoraux au cadre de porte'],
+};
 const normalizeExerciseName = (name = '') => name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 const programPopularity = (exercise) => {
   const name = normalizeExerciseName(exercise.name);
   const index = popularExerciseNames.findIndex((popular) => name === normalizeExerciseName(popular));
   return index < 0 ? popularExerciseNames.length + 1 : index;
 };
-const isRecommendedProgramExercise = (exercise, type) => {
+const isRecommendedProgramExercise = (exercise, type, selectedGroups = []) => {
+  if (selectedGroups.length) {
+    const recommendations = recommendedExercisesByMuscleGroup[exercise.muscle_group] || [];
+    return selectedGroups.includes(exercise.muscle_group)
+      && recommendations.some((name) => normalizeExerciseName(name) === normalizeExerciseName(exercise.name));
+  }
   const name = normalizeExerciseName(exercise.name);
   const recommendations = recommendedExerciseNames[type.category]
     || (type.category === 'populaire' ? popularExerciseNames.slice(0, 12) : []);
@@ -67,6 +86,20 @@ function readCustomPrograms(userId) {
     return valid;
   } catch (error) {
     console.error('Impossible de charger les programmes personnalisés.', error);
+    return [];
+  }
+}
+function readCustomProgramCategories(userId) {
+  try {
+    const stored = localStorage.getItem(customProgramCategoriesStorageKey(userId));
+    if (!stored) return [];
+    const parsed = JSON.parse(stored);
+    if (!Array.isArray(parsed)) throw new Error('La liste des dossiers enregistrés est invalide.');
+    return parsed.filter((category) => (
+      category && typeof category.id === 'string' && typeof category.name === 'string' && category.name.trim()
+    ));
+  } catch (error) {
+    console.error('Impossible de charger les dossiers de programmes.', error);
     return [];
   }
 }
@@ -321,8 +354,8 @@ function PageTitle({ children, detail, action }) {
   return <div className="page-title"><div><h1>{children}</h1>{detail && <p className="muted">{detail}</p>}</div>{action}</div>;
 }
 
-function Card({ children, className = '' }) {
-  return <section className={`card ${className}`}>{children}</section>;
+function Card({ children, className = '', ...props }) {
+  return <section {...props} className={`card ${className}`}>{children}</section>;
 }
 
 function ErrorMessage({ children }) {
@@ -475,6 +508,13 @@ function FeedScreen() {
       load().then(setPosts).catch((loadError) => setError(blankError(loadError)));
     }
   };
+  const deletePost = async (post) => {
+    const { data: deletedPost, error: deleteError } = await supabase.from('posts')
+      .delete().eq('id', post.id).eq('user_id', profile.id).select('id').maybeSingle();
+    if (deleteError) throw deleteError;
+    if (deletedPost?.id !== post.id) throw new Error('La publication n’a pas été supprimée. Vérifiez la permission RLS posts_delete_own.');
+    setPosts((current) => current.filter((item) => item.id !== post.id));
+  };
 
   return (
     <div className="feed-layout">
@@ -484,7 +524,7 @@ function FeedScreen() {
         {results.length > 0 && <Card className="search-results">{results.map((person) => <Link key={person.id} to={`/u/${person.id}`}><Avatar src={person.avatar_url} name={person.display_name} size={34} /><span><b>{person.display_name || person.username}</b><small>@{person.username}</small></span><ChevronRight size={17} /></Link>)}</Card>}
         {error && <ErrorMessage>{error}</ErrorMessage>}
         {loading ? <Card>Chargement du fil…</Card> : posts.length ? posts.map((post) => (
-          <PostCard key={post.id} post={post} liked={likes.has(post.id)} onLike={() => toggleLike(post)} />
+          <PostCard key={post.id} post={post} liked={likes.has(post.id)} onLike={() => toggleLike(post)} currentUserId={profile.id} onDelete={deletePost} />
         )) : <Empty>Aucune publication pour le moment.</Empty>}
       </section>
       <aside className="feed-side">
@@ -495,7 +535,7 @@ function FeedScreen() {
   );
 }
 
-function PostCard({ post, liked, onLike, showActions = true }) {
+function PostCard({ post, liked, onLike, showActions = true, currentUserId, onDelete }) {
   const [error, setError] = useState('');
   const share = async () => {
     try {
@@ -506,10 +546,10 @@ function PostCard({ post, liked, onLike, showActions = true }) {
     }
   };
   return (
-    <Card className="post-card">
+    <Card className="post-card" id={`post-${post.id}`}>
       <header className="post-header">
         <Link to={`/u/${post.user_id}`} className="identity"><Avatar src={post.avatar_url} name={post.display_name || post.username} /><span><b>{post.display_name || post.username || 'Athlète'}</b><small>@{post.username} · {timeAgo(post.created_at)}</small></span></Link>
-        <button className="icon-button" aria-label="Plus"><MoreHorizontal size={20} /></button>
+        <PostOptions post={post} currentUserId={currentUserId} onDelete={onDelete} />
       </header>
       {(post.photo_url || post.selfie_url) && <div className="post-photo-wrap">
         <MediaImage className="post-photo" src={post.photo_url || post.selfie_url} alt="Publication Axia" />
@@ -526,6 +566,50 @@ function PostCard({ post, liked, onLike, showActions = true }) {
         <ErrorMessage>{error}</ErrorMessage>
       </>}
     </Card>
+  );
+}
+
+function PostOptions({ post, currentUserId, onDelete }) {
+  const [open, setOpen] = useState(false);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const canDelete = post.user_id === currentUserId && Boolean(onDelete);
+  const copyLink = async () => {
+    try {
+      if (!navigator.clipboard?.writeText) throw new Error('Le navigateur ne permet pas de copier ce lien.');
+      const url = new URL(window.location.href);
+      url.hash = `post-${post.id}`;
+      await navigator.clipboard.writeText(url.toString());
+      setOpen(false);
+      setError('');
+    } catch (copyError) {
+      setError(blankError(copyError));
+    }
+  };
+  const deletePost = async () => {
+    if (!window.confirm('Supprimer cette publication ?')) return;
+    setBusy(true);
+    setError('');
+    try {
+      await onDelete(post);
+      setOpen(false);
+    } catch (deleteError) {
+      setError(blankError(deleteError));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="post-menu-wrap">
+      <button type="button" className="icon-button" aria-label="Options de la publication" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
+        <MoreHorizontal size={20} />
+      </button>
+      {open && <div className="post-menu" role="menu">
+        <button type="button" role="menuitem" disabled={busy} onClick={copyLink}>Copier le lien</button>
+        {canDelete && <button type="button" role="menuitem" className="destructive-action" disabled={busy} onClick={deletePost}><Trash2 size={15} /> Supprimer</button>}
+        <ErrorMessage>{error}</ErrorMessage>
+      </div>}
+    </div>
   );
 }
 
@@ -624,7 +708,11 @@ function TrainScreen() {
   const [exercises, setExercises] = useState(exerciseCatalog);
   const [selectedProgramId, setSelectedProgramId] = useState(null);
   const [customPrograms, setCustomPrograms] = useState(() => readCustomPrograms(profile.id));
+  const [categories, setCategories] = useState(() => readCustomProgramCategories(profile.id));
+  const [selectedCategoryId, setSelectedCategoryId] = useState(null);
+  const [showProgramActions, setShowProgramActions] = useState(false);
   const [showProgramBuilder, setShowProgramBuilder] = useState(false);
+  const [categoryDialog, setCategoryDialog] = useState(null);
   const [error, setError] = useState('');
   useEffect(() => {
     if (profile?.id) refreshProfile().catch((loadError) => setError(blankError(loadError)));
@@ -650,6 +738,14 @@ function TrainScreen() {
     && item.name?.toLowerCase().includes(query.toLowerCase())
   )), [exercises, group, query]);
   const allPrograms = useMemo(() => [...customPrograms, ...programs], [customPrograms]);
+  const visiblePrograms = useMemo(() => {
+    if (selectedCategoryId === null) return allPrograms;
+    if (selectedCategoryId === '__uncategorized__') {
+      const validCategoryIds = new Set(categories.map((category) => category.id));
+      return customPrograms.filter((program) => !program.category_id || !validCategoryIds.has(program.category_id));
+    }
+    return customPrograms.filter((program) => program.category_id === selectedCategoryId);
+  }, [allPrograms, categories, customPrograms, selectedCategoryId]);
 
   const startSession = (program, workout) => {
     const byName = new Map(exercises.map((exercise) => [exercise.name.toLowerCase(), exercise]));
@@ -685,6 +781,73 @@ function TrainScreen() {
       return blankError(saveError);
     }
   };
+  const saveCategory = (name) => {
+    const normalizedName = name.trim().toLocaleLowerCase('fr');
+    if (categories.some((category) => category.id !== categoryDialog.category?.id
+      && category.name.trim().toLocaleLowerCase('fr') === normalizedName)) {
+      return 'Un dossier porte déjà ce nom.';
+    }
+    const category = categoryDialog.category
+      ? { ...categoryDialog.category, name: name.trim() }
+      : { id: crypto.randomUUID(), name: name.trim(), created_at: new Date().toISOString() };
+    const nextCategories = categoryDialog.category
+      ? categories.map((item) => item.id === category.id ? category : item)
+      : [category, ...categories];
+    try {
+      localStorage.setItem(customProgramCategoriesStorageKey(profile.id), JSON.stringify(nextCategories));
+      setCategories(nextCategories);
+      setSelectedCategoryId(category.id);
+      setCategoryDialog(null);
+      setError('');
+      return '';
+    } catch (saveError) {
+      return blankError(saveError);
+    }
+  };
+  const deleteCategory = (category) => {
+    if (!window.confirm(`Supprimer le dossier « ${category.name} » ? Ses programmes seront déplacés dans « Sans catégorie ».`)) return;
+    const nextCategories = categories.filter((item) => item.id !== category.id);
+    const nextPrograms = customPrograms.map((program) => (
+      program.category_id === category.id ? { ...program, category_id: null } : program
+    ));
+    try {
+      localStorage.setItem(customProgramsStorageKey(profile.id), JSON.stringify(nextPrograms));
+      localStorage.setItem(customProgramCategoriesStorageKey(profile.id), JSON.stringify(nextCategories));
+      setCustomPrograms(nextPrograms);
+      setCategories(nextCategories);
+      setSelectedCategoryId((current) => current === category.id ? null : current);
+      setError('');
+    } catch (deleteError) {
+      setError(blankError(deleteError));
+    }
+  };
+  const deleteCustomProgram = (program) => {
+    if (!window.confirm(`Supprimer le programme « ${program.name} » ?`)) return;
+    const nextPrograms = customPrograms.filter((item) => item.id !== program.id);
+    try {
+      localStorage.setItem(customProgramsStorageKey(profile.id), JSON.stringify(nextPrograms));
+      setCustomPrograms(nextPrograms);
+      setSelectedProgramId((current) => current === program.id ? null : current);
+      setError('');
+    } catch (deleteError) {
+      setError(blankError(deleteError));
+    }
+  };
+  const changeProgramCategory = (program, categoryId) => {
+    const nextPrograms = customPrograms.map((item) => (
+      item.id === program.id ? { ...item, category_id: categoryId || null } : item
+    ));
+    try {
+      localStorage.setItem(customProgramsStorageKey(profile.id), JSON.stringify(nextPrograms));
+      setCustomPrograms(nextPrograms);
+      setError('');
+    } catch (saveError) {
+      setError(blankError(saveError));
+    }
+  };
+  const uncategorizedCount = customPrograms.filter((program) => (
+    !program.category_id || !categories.some((category) => category.id === program.category_id)
+  )).length;
 
   return (
     <div className="page-stack">
@@ -693,10 +856,29 @@ function TrainScreen() {
       <Card>
         <div className="section-heading programs-heading">
           <h2>Programmes</h2>
-          <button type="button" className="button secondary program-create-button" onClick={() => setShowProgramBuilder(true)}><Plus size={16} /> Créer</button>
+          <div className="program-create-wrap">
+            <button type="button" className="button secondary program-create-button" aria-expanded={showProgramActions} onClick={() => setShowProgramActions((value) => !value)}><Plus size={16} /> Ajouter</button>
+            {showProgramActions && <div className="program-create-menu" role="menu">
+              <button type="button" role="menuitem" onClick={() => { setShowProgramBuilder(true); setShowProgramActions(false); }}><Dumbbell size={16} /> Créer un programme</button>
+              <button type="button" role="menuitem" onClick={() => { setCategoryDialog({ category: null }); setShowProgramActions(false); }}><FolderPlus size={16} /> Créer un dossier</button>
+            </div>}
+          </div>
+        </div>
+        <div className="program-category-list" aria-label="Dossiers de programmes">
+          <button type="button" className={`program-category-chip ${selectedCategoryId === null ? 'selected' : ''}`} onClick={() => setSelectedCategoryId(null)}>Tous</button>
+          {categories.map((category) => (
+            <div className={`program-category-item ${selectedCategoryId === category.id ? 'selected' : ''}`} key={category.id}>
+              <button type="button" className={`program-category-chip ${selectedCategoryId === category.id ? 'selected' : ''}`} onClick={() => setSelectedCategoryId(category.id)}>
+                <Folder size={14} /> {category.name}
+              </button>
+              <button type="button" className="icon-button" aria-label={`Renommer ${category.name}`} onClick={() => setCategoryDialog({ category })}><Pencil size={14} /></button>
+              <button type="button" className="icon-button destructive-icon" aria-label={`Supprimer ${category.name}`} onClick={() => deleteCategory(category)}><Trash2 size={14} /></button>
+            </div>
+          ))}
+          {uncategorizedCount > 0 && <button type="button" className={`program-category-chip ${selectedCategoryId === '__uncategorized__' ? 'selected' : ''}`} onClick={() => setSelectedCategoryId('__uncategorized__')}>Sans catégorie ({uncategorizedCount})</button>}
         </div>
         <div className="program-grid">
-        {allPrograms.map((program) => (
+        {visiblePrograms.map((program) => (
           <section className="program-panel" key={program.id}>
             <button className="program-card" aria-expanded={selectedProgramId === program.id} onClick={() => setSelectedProgramId((current) => current === program.id ? null : program.id)}>
               <span className="program-icon"><Zap size={20} /></span><b>{program.name}</b>
@@ -704,6 +886,16 @@ function TrainScreen() {
               <small>{program.description}</small>
               <span className="link-inline">{program.days_per_week} jours/semaine · {program.sessions.length} séances <ChevronDown size={14} /></span>
             </button>
+            {program.is_custom && <div className="program-card-actions">
+              <label>
+                <span>Dossier</span>
+                <select aria-label={`Dossier pour ${program.name}`} value={program.category_id || ''} onChange={(event) => changeProgramCategory(program, event.target.value)}>
+                  <option value="">Sans catégorie</option>
+                  {categories.map((category) => <option value={category.id} key={category.id}>{category.name}</option>)}
+                </select>
+              </label>
+              <button type="button" className="icon-button destructive-icon" aria-label={`Supprimer ${program.name}`} onClick={() => deleteCustomProgram(program)}><Trash2 size={17} /></button>
+            </div>}
             {selectedProgramId === program.id && <div className="program-session-list">
               {program.sessions.map((workout) => (
                 <div className="program-session" key={workout.name}>
@@ -716,8 +908,10 @@ function TrainScreen() {
           </section>
         ))}
         </div>
+        {selectedCategoryId !== null && visiblePrograms.length === 0 && <Empty>Aucun programme dans ce dossier pour le moment.</Empty>}
       </Card>
-      {showProgramBuilder && <CreateProgramDialog exercises={exercises} onClose={() => setShowProgramBuilder(false)} onSave={saveCustomProgram} />}
+      {showProgramBuilder && <CreateProgramDialog exercises={exercises} categoryId={selectedCategoryId === '__uncategorized__' ? null : selectedCategoryId} onClose={() => setShowProgramBuilder(false)} onSave={saveCustomProgram} />}
+      {categoryDialog && <ProgramCategoryDialog category={categoryDialog.category} onClose={() => setCategoryDialog(null)} onSave={saveCategory} />}
       <Card>
         <div className="section-heading"><div><h2>Bibliothèque d’exercices</h2><p className="muted">{exerciseCatalog.length} mouvements prêts à suivre</p></div></div>
         <label className="search-field"><Search size={18} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Rechercher un exercice" /></label>
@@ -735,10 +929,11 @@ function TrainScreen() {
   );
 }
 
-function CreateProgramDialog({ exercises, onClose, onSave }) {
+function CreateProgramDialog({ exercises, categoryId, onClose, onSave }) {
   const [typeId, setTypeId] = useState('force');
   const [name, setName] = useState('');
   const [query, setQuery] = useState('');
+  const [selectedGroups, setSelectedGroups] = useState([]);
   const [selectedExercises, setSelectedExercises] = useState([]);
   const [error, setError] = useState('');
   const type = customProgramTypes.find((item) => item.id === typeId) || customProgramTypes[0];
@@ -746,13 +941,21 @@ function CreateProgramDialog({ exercises, onClose, onSave }) {
     .filter((exercise) => `${exercise.name} ${exercise.muscle_group || ''}`.toLowerCase().includes(query.trim().toLowerCase()))
     .map((exercise) => ({
       exercise,
-      recommended: isRecommendedProgramExercise(exercise, type),
+      recommended: isRecommendedProgramExercise(exercise, type, selectedGroups),
       popularity: programPopularity(exercise),
     }))
     .sort((left, right) => Number(right.recommended) - Number(left.recommended)
       || left.popularity - right.popularity
       || left.exercise.name.localeCompare(right.exercise.name, 'fr')),
-  [exercises, query, type]);
+  [exercises, query, selectedGroups, type]);
+
+  const toggleMuscleGroup = (muscleGroup) => {
+    setSelectedGroups((current) => (
+      current.includes(muscleGroup)
+        ? current.filter((item) => item !== muscleGroup)
+        : [...current, muscleGroup]
+    ));
+  };
 
   const toggleExercise = (exercise) => {
     setSelectedExercises((current) => {
@@ -776,6 +979,10 @@ function CreateProgramDialog({ exercises, onClose, onSave }) {
   };
   const create = (event) => {
     event.preventDefault();
+    if (!selectedGroups.length) {
+      setError('Sélectionnez au moins un groupe musculaire.');
+      return;
+    }
     if (!selectedExercises.length) {
       setError('Ajoutez au moins un exercice à votre programme.');
       return;
@@ -808,6 +1015,8 @@ function CreateProgramDialog({ exercises, onClose, onSave }) {
       name: name.trim() || `Mon programme ${type.label} · ${new Date().toLocaleDateString('fr-CA')}`,
       description: `${type.label} · ${parsedExercises.length} exercices personnalisés`,
       training_type: type.label,
+      muscle_groups: selectedGroups,
+      category_id: categoryId || null,
       days_per_week: 3,
       is_custom: true,
       sessions: [{ name: 'Séance 1', duration_min: 45, exercises: parsedExercises }],
@@ -840,6 +1049,26 @@ function CreateProgramDialog({ exercises, onClose, onSave }) {
           <div className="program-type-options">{customProgramTypes.slice(0, 3).map(renderTypeButton)}</div>
           <h4>Autre / Populaire</h4>
           <div className="program-type-options other-types">{customProgramTypes.slice(3).map(renderTypeButton)}</div>
+        </section>
+        <section className="program-builder-muscles">
+          <div className="section-heading">
+            <h3>Groupes musculaires</h3>
+            <small className="muted">{selectedGroups.length} sélectionné(s)</small>
+          </div>
+          <p className="muted">Choisissez au moins un groupe. Les mouvements recommandés apparaîtront en premier; la bibliothèque complète reste disponible.</p>
+          <div className="program-muscle-options">
+            {muscleGroups.filter((item) => item !== 'Tout').map((muscleGroup) => (
+              <button
+                type="button"
+                key={muscleGroup}
+                className={`program-muscle-option ${selectedGroups.includes(muscleGroup) ? 'selected' : ''}`}
+                aria-pressed={selectedGroups.includes(muscleGroup)}
+                onClick={() => toggleMuscleGroup(muscleGroup)}
+              >
+                {muscleGroup}
+              </button>
+            ))}
+          </div>
         </section>
         <label className="program-builder-name">Nom du programme (facultatif)
           <input value={name} onChange={(event) => setName(event.target.value)} maxLength={70} placeholder={`Mon programme ${type.label}`} />
@@ -887,6 +1116,38 @@ function CreateProgramDialog({ exercises, onClose, onSave }) {
         <div className="program-builder-actions">
           <button type="button" className="button secondary" onClick={onClose}>Annuler</button>
           <button type="submit" className="button primary">Enregistrer le programme</button>
+        </div>
+      </form>
+    </div>
+  );
+}
+
+function ProgramCategoryDialog({ category, onClose, onSave }) {
+  const [name, setName] = useState(category?.name || '');
+  const [error, setError] = useState('');
+  const submit = (event) => {
+    event.preventDefault();
+    if (!name.trim()) {
+      setError('Saisissez un nom pour le dossier.');
+      return;
+    }
+    const saveError = onSave(name);
+    if (saveError) setError(saveError);
+  };
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      <form className="card program-category-dialog" role="dialog" aria-modal="true" aria-labelledby="program-category-title" onClick={(event) => event.stopPropagation()} onSubmit={submit}>
+        <div className="section-heading">
+          <h2 id="program-category-title">{category ? 'Renommer le dossier' : 'Créer un dossier'}</h2>
+          <button type="button" className="icon-button" aria-label="Fermer" onClick={onClose}><X size={19} /></button>
+        </div>
+        <label className="program-builder-name">Nom du dossier
+          <input value={name} onChange={(event) => setName(event.target.value)} maxLength={48} autoFocus />
+        </label>
+        <ErrorMessage>{error}</ErrorMessage>
+        <div className="program-builder-actions">
+          <button type="button" className="button secondary" onClick={onClose}>Annuler</button>
+          <button type="submit" className="button primary">{category ? 'Enregistrer' : 'Créer le dossier'}</button>
         </div>
       </form>
     </div>
@@ -1144,6 +1405,14 @@ function YouScreen() {
       setError(blankError(uploadError));
     } finally { setAvatarBusy(false); }
   };
+  const deletePost = async (post) => {
+    const { data: deletedPost, error: deleteError } = await supabase.from('posts')
+      .delete().eq('id', post.id).eq('user_id', profile.id).select('id').maybeSingle();
+    if (deleteError) throw deleteError;
+    if (deletedPost?.id !== post.id) throw new Error('La publication n’a pas été supprimée. Vérifiez la permission RLS posts_delete_own.');
+    setProfilePhotos((current) => current.filter((item) => item.id !== post.id));
+    setSelectedPhoto((current) => current?.id === post.id ? null : current);
+  };
   const totalMinutes = workouts.reduce((sum, workout) => sum + Number(workout.duration_min || 0), 0);
   const days = new Set(workouts.map((workout) => workout.created_at.slice(0, 10)));
   const streak = (() => {
@@ -1199,10 +1468,13 @@ function YouScreen() {
         </div>
         {profileMediaTab === 'photos' && (profilePhotos.length
           ? <div className="photo-grid profile-photo-grid">{profilePhotos.map((post) => (
-            <button type="button" className="profile-photo-tile" key={post.id} onClick={() => setSelectedPhoto(post)} aria-label="Agrandir la photo publiée">
-              <MediaImage src={post.photo_url || post.selfie_url} alt="Photo publiée" />
-              {post.photo_url && post.selfie_url && <MediaImage className="profile-photo-selfie" src={post.selfie_url} alt="Selfie publié" />}
-            </button>
+            <div className="profile-photo-tile" key={post.id}>
+              <button type="button" className="profile-photo-open" onClick={() => setSelectedPhoto(post)} aria-label="Agrandir la photo publiée">
+                <MediaImage src={post.photo_url || post.selfie_url} alt="Photo publiée" />
+                {post.photo_url && post.selfie_url && <MediaImage className="profile-photo-selfie" src={post.selfie_url} alt="Selfie publié" />}
+              </button>
+              <PostOptions post={post} currentUserId={profile.id} onDelete={deletePost} />
+            </div>
           ))}</div>
           : <p className="muted">Aucune photo publiée pour l’instant.</p>)}
         {profileMediaTab === 'videos' && <p className="muted">Aucune vidéo pour l’instant.</p>}
@@ -1383,14 +1655,26 @@ function PublicProfileScreen() {
     if (result.error) setError(result.error.message);
     else { setFollowing(!following); setCounts((current) => ({ ...current, followers: current.followers + (following ? -1 : 1) })); }
   };
+  const deletePost = async (post) => {
+    const { data: deletedPost, error: deleteError } = await supabase.from('posts')
+      .delete().eq('id', post.id).eq('user_id', ownProfile.id).select('id').maybeSingle();
+    if (deleteError) throw deleteError;
+    if (deletedPost?.id !== post.id) throw new Error('La publication n’a pas été supprimée. Vérifiez la permission RLS posts_delete_own.');
+    setPosts((current) => current.filter((item) => item.id !== post.id));
+  };
   if (!profile) return <div className="page-stack"><ErrorMessage>{error}</ErrorMessage><Card>Chargement du profil…</Card></div>;
   return (
     <div className="page-stack">
       <PageTitle action={<button className="icon-button" onClick={() => history.back()} aria-label="Retour"><ArrowLeft size={19} /></button>}>Profil</PageTitle>
       <Card className="profile-card"><Avatar src={profile.avatar_url} name={profile.display_name} size={76} /><div className="profile-main"><h2>{profile.display_name}</h2><p className="muted">@{profile.username}</p><div className="profile-counts"><b>{counts.followers}</b> abonnés <b>{counts.following}</b> abonnements</div></div>{ownProfile.id !== id && <><button className={`button ${following ? 'secondary' : 'primary'}`} onClick={toggleFollow}>{following ? 'Abonné ✓' : 'Suivre'}</button><Link className="button secondary" to={`/inbox/${id}`} aria-label="Envoyer un message"><MessageSquare size={17} /> Message</Link></>}</Card>
       <div className="tabs">{['Activités', 'Photos', 'Stats'].map((item) => <button key={item} className={tab === item ? 'active' : ''} onClick={() => setTab(item)}>{item}</button>)}</div>
-      {tab === 'Activités' && <>{posts.map((post) => <PostCard key={post.id} post={post} showActions={false} />)}{workouts.map((workout) => <Card className="workout-history" key={workout.id}><Dumbbell size={18} /><div><b>{workout.title}</b><small>{workout.duration_min || 0} min · {new Date(workout.created_at).toLocaleDateString('fr-FR')}</small></div></Card>)}</>}
-      {tab === 'Photos' && <div className="photo-grid">{posts.filter((post) => post.photo_url || post.selfie_url).map((post) => <MediaImage key={post.id} src={post.photo_url || post.selfie_url} alt="" />)}</div>}
+      {tab === 'Activités' && <>{posts.map((post) => <PostCard key={post.id} post={post} showActions={false} currentUserId={ownProfile.id} onDelete={deletePost} />)}{workouts.map((workout) => <Card className="workout-history" key={workout.id}><Dumbbell size={18} /><div><b>{workout.title}</b><small>{workout.duration_min || 0} min · {new Date(workout.created_at).toLocaleDateString('fr-FR')}</small></div></Card>)}</>}
+      {tab === 'Photos' && <div className="photo-grid profile-photo-grid">{posts.filter((post) => post.photo_url || post.selfie_url).map((post) => (
+        <div className="profile-photo-tile" key={post.id}>
+          <div className="profile-photo-open"><MediaImage src={post.photo_url || post.selfie_url} alt="Photo publiée" /></div>
+          <PostOptions post={post} currentUserId={ownProfile.id} onDelete={deletePost} />
+        </div>
+      ))}</div>}
       {tab === 'Stats' && <Card><div className="stat-grid"><Stat label="Séances" value={workouts.length} icon={<Dumbbell />} /><Stat label="Bench" value={`${profile.bench_1rm || 0} lbs`} icon={<Activity />} /><Stat label="Deadlift" value={`${profile.deadlift_1rm || 0} lbs`} icon={<Activity />} /><Stat label="Squat" value={`${profile.squat_1rm || 0} lbs`} icon={<Activity />} /></div><StrengthChart points={points} /><ErrorMessage>{chartError}</ErrorMessage></Card>}
       {error && <ErrorMessage>{error}</ErrorMessage>}
     </div>
