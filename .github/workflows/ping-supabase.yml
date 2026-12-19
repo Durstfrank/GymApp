@@ -2,7 +2,7 @@ name: Keep Supabase active
 
 on:
   schedule:
-    - cron: '0 9 */5 * *'
+    - cron: '0 0 */5 * *'
   workflow_dispatch:
 
 permissions:
@@ -17,9 +17,21 @@ jobs:
           SUPABASE_URL: https://wfswsrpwblisekfyxpnu.supabase.co
           SUPABASE_PUBLISHABLE_KEY: sb_publishable_4mQBNNzEUsUAghkxX7s_qw_IOukv9nN
         run: |
-          curl --fail --silent --show-error \
+          set +e
+          http_code="$(curl --fail --silent --show-error \
+            --connect-timeout 10 \
+            --max-time 30 \
             --output /dev/null \
-            --write-out 'Supabase REST returned HTTP %{http_code}\n' \
-            "${SUPABASE_URL}/rest/v1/profiles?select=id&limit=1" \
+            --write-out '%{http_code}' \
+            "${SUPABASE_URL}/rest/v1/axia_healthcheck?select=id&limit=1" \
             --header "apikey: ${SUPABASE_PUBLISHABLE_KEY}" \
-            --header "Authorization: Bearer ${SUPABASE_PUBLISHABLE_KEY}"
+            --header "Authorization: Bearer ${SUPABASE_PUBLISHABLE_KEY}")"
+          curl_status=$?
+          set -e
+
+          if [ "$curl_status" -ne 0 ] || [ "$http_code" != "200" ]; then
+            echo "::error::Supabase healthcheck failed: expected HTTP 200, got ${http_code:-000} (curl exit ${curl_status})."
+            exit 1
+          fi
+
+          echo "Supabase healthcheck returned HTTP ${http_code}."
