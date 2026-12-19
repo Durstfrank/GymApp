@@ -2,9 +2,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, NavLink as RouterNavLink, Navigate, Outlet, Route, Routes, useLocation, useNavigate, useParams } from 'react-router-dom';
 import {
   Activity, ArrowLeft, ArrowUpRight, Bell, Camera, Check, ChevronDown, ChevronRight, CircleHelp,
-  Clock3, Dumbbell, Flame, Heart, ImagePlus, LogOut, MapPin, MessageCircle, MessageSquare,
+  Clock3, Dumbbell, Flame, Grid3x3, Heart, ImagePlus, LogOut, MapPin, MessageCircle, MessageSquare,
   MoreHorizontal, Plus, Search, Send, Settings, Share2, Shield, Sparkles, Timer,
-  UserPlus, Users, X, Zap, BarChart3, RefreshCw, Trophy,
+  UserPlus, Users, X, Zap, BarChart3, Play, RefreshCw, Trophy,
 } from 'lucide-react';
 import { supabase } from './lib/supabase';
 import { useAuthStore } from './lib/authStore';
@@ -345,12 +345,31 @@ function FeedScreen() {
     return () => window.removeEventListener('axia:focus-search', focusSearch);
   }, [location.search, navigate]);
   const load = useCallback(async () => {
-    const { data, error: feedError } = await supabase.rpc('get_personalized_feed', { limit_count: 40 });
-    if (feedError) throw feedError;
-    return data || [];
-  }, []);
+    const [feedResult, ownPostsResult] = await Promise.all([
+      supabase.rpc('get_personalized_feed', { limit_count: 40 }),
+      supabase.from('posts')
+        .select('id,user_id,caption,photo_url,selfie_url,music_title,music_artist,likes_count,comments_count,created_at')
+        .eq('user_id', profile.id).order('created_at', { ascending: false }).limit(40),
+    ]);
+    if (feedResult.error) throw feedResult.error;
+    if (ownPostsResult.error) throw ownPostsResult.error;
+    const postsById = new Map((feedResult.data || []).map((post) => [post.id, post]));
+    for (const post of ownPostsResult.data || []) {
+      postsById.set(post.id, {
+        ...post,
+        display_name: profile.display_name,
+        username: profile.username,
+        avatar_url: profile.avatar_url,
+      });
+    }
+    return [...postsById.values()]
+      .sort((left, right) => new Date(right.created_at) - new Date(left.created_at))
+      .slice(0, 40);
+  }, [profile.avatar_url, profile.display_name, profile.id, profile.username]);
   useEffect(() => {
     let active = true;
+    setLoading(true);
+    setError('');
     load().then((items) => {
       if (active) {
         setPosts(items);
@@ -363,7 +382,7 @@ function FeedScreen() {
       }
     });
     return () => { active = false; };
-  }, [load]);
+  }, [load, location.key]);
   useEffect(() => {
     if (!profile?.id) return;
     supabase.from('likes').select('post_id').eq('user_id', profile.id)
@@ -802,6 +821,7 @@ function YouScreen() {
   const [workouts, setWorkouts] = useState([]);
   const [profilePhotos, setProfilePhotos] = useState([]);
   const [selectedPhoto, setSelectedPhoto] = useState(null);
+  const [profileMediaTab, setProfileMediaTab] = useState('photos');
   const [volume, setVolume] = useState(0);
   const [followers, setFollowers] = useState(0);
   const [following, setFollowing] = useState(0);
@@ -816,7 +836,8 @@ function YouScreen() {
         supabase.from('follows').select('*', { count: 'exact', head: true }).eq('following_id', profile.id),
         supabase.from('follows').select('*', { count: 'exact', head: true }).eq('follower_id', profile.id),
         supabase.from('posts').select('id,photo_url,selfie_url,caption,created_at')
-          .eq('user_id', profile.id).order('created_at', { ascending: false }).limit(100),
+          .eq('user_id', profile.id).not('photo_url', 'is', null)
+          .order('created_at', { ascending: false }).limit(100),
       ]);
       const queryError = workoutResult.error || followersResult.error || followingResult.error || postResult.error;
       if (queryError) throw queryError;
@@ -829,7 +850,7 @@ function YouScreen() {
       } else if (active) setVolume(0);
       if (active) {
         setWorkouts(workoutResult.data || []);
-        setProfilePhotos((postResult.data || []).filter((post) => post.photo_url));
+        setProfilePhotos(postResult.data || []);
         setFollowers(followersResult.count || 0);
         setFollowing(followingResult.count || 0);
       }
@@ -893,23 +914,53 @@ function YouScreen() {
   return (
     <div className="page-stack">
       <PageTitle action={<Link className="icon-button" to="/integrations" aria-label="Réglages"><Settings size={19} /></Link>}>Profil</PageTitle>
-      <Card className="profile-card"><Avatar src={profile.avatar_url} name={profile.display_name} size={76} /><div className="profile-main"><h2>{profile.display_name || 'Athlète Axia'}</h2><p className="muted">@{profile.username}</p>{profile.bio && <p>{profile.bio}</p>}<div className="profile-counts"><b>{followers}</b> abonnés <b>{following}</b> abonnements</div></div><input ref={avatarInput} type="file" accept="image/jpeg,image/png,image/webp" hidden onChange={uploadAvatar} /><div className="profile-actions"><button className="button secondary" disabled={avatarBusy} onClick={() => avatarInput.current?.click()}><Camera size={16} />{avatarBusy ? 'Envoi…' : 'Changer la photo'}</button><button className="button secondary" onClick={() => setEdit(!edit)}>Modifier</button></div></Card>
-      <GymBroSection profile={profile} refreshProfile={refreshProfile} />
-      {edit && <Card className="stack"><label>Nom affiché<input value={editName} onChange={(event) => setEditName(event.target.value)} /></label><label>Bio<textarea value={editBio} onChange={(event) => setEditBio(event.target.value)} maxLength={160} /></label><button className="button primary" disabled={busy} onClick={saveProfile}>{busy ? 'Enregistrement…' : 'Enregistrer'}</button></Card>}
+      <Card className="profile-card">
+        <Avatar src={profile.avatar_url} name={profile.display_name} size={76} />
+        <div className="profile-main">
+          <h2>{profile.display_name || 'Athlète Axia'}</h2>
+          <p className="muted">@{profile.username}</p>
+          <div className="profile-counts"><b>{followers}</b> abonnés <b>{following}</b> abonnements</div>
+          <div className="profile-bio-row">
+            <p>{profile.bio || <span className="muted">Aucune bio</span>}</p>
+            <button type="button" className="link-button" onClick={() => setEdit(true)}>{profile.bio ? 'Modifier la bio' : 'Ajouter une bio'}</button>
+          </div>
+          <GymBroSection profile={profile} refreshProfile={refreshProfile} />
+        </div>
+        <input ref={avatarInput} type="file" accept="image/jpeg,image/png,image/webp" hidden onChange={uploadAvatar} />
+        <div className="profile-actions">
+          <button className="button secondary" disabled={avatarBusy} onClick={() => avatarInput.current?.click()}><Camera size={16} />{avatarBusy ? 'Envoi…' : 'Changer la photo'}</button>
+          <button className="button secondary" onClick={() => setEdit(!edit)}>Modifier le profil</button>
+        </div>
+      </Card>
+      {edit && <Card className="stack profile-edit-card">
+        <label>Nom affiché<input value={editName} onChange={(event) => setEditName(event.target.value)} /></label>
+        <label>Bio<textarea value={editBio} onChange={(event) => setEditBio(event.target.value)} maxLength={160} /></label>
+        <div className="profile-actions">
+          <button className="button secondary" disabled={busy} onClick={() => setEdit(false)}>Annuler</button>
+          <button className="button primary" disabled={busy} onClick={saveProfile}>{busy ? 'Enregistrement…' : 'Enregistrer'}</button>
+        </div>
+      </Card>}
       <div className="stat-grid"><Stat label="Séances" value={workouts.length} icon={<Dumbbell />} /><Stat label="Temps" value={`${Math.floor(totalMinutes / 60)} h`} icon={<Clock3 />} /><Stat label="Volume" value={`${volume.toLocaleString('fr-CA')} lbs`} icon={<BarChart3 />} /><Stat label="Streak" value={`${streak} j`} icon={<Flame />} /></div>
       <Card><div className="section-heading"><div><h2>Progression de force</h2><p className="muted">Estimation 1RM par semaine · lbs</p></div></div><StrengthChart points={points} /><ErrorMessage>{chartError}</ErrorMessage></Card>
       <Card className="profile-media-section">
-        <h2>Mes photos</h2>
-        {profilePhotos.length
+        <div className="profile-media-tabs" role="tablist" aria-label="Publications du profil">
+          <button type="button" role="tab" aria-selected={profileMediaTab === 'photos'} className={profileMediaTab === 'photos' ? 'active' : ''} onClick={() => setProfileMediaTab('photos')}>
+            <Grid3x3 size={19} /><span>Photos</span>
+          </button>
+          <button type="button" role="tab" aria-selected={profileMediaTab === 'videos'} className={profileMediaTab === 'videos' ? 'active' : ''} onClick={() => setProfileMediaTab('videos')}>
+            <Play size={19} /><span>Vidéos</span>
+          </button>
+        </div>
+        {profileMediaTab === 'photos' && (profilePhotos.length
           ? <div className="photo-grid profile-photo-grid">{profilePhotos.map((post) => (
             <button type="button" className="profile-photo-tile" key={post.id} onClick={() => setSelectedPhoto(post)} aria-label="Agrandir la photo publiée">
               <MediaImage src={post.photo_url} alt="Photo publiée" />
               {post.selfie_url && <MediaImage className="profile-photo-selfie" src={post.selfie_url} alt="Selfie publié" />}
             </button>
           ))}</div>
-          : <p className="muted">Aucune photo publiée pour l’instant.</p>}
+          : <p className="muted">Aucune photo publiée pour l’instant.</p>)}
+        {profileMediaTab === 'videos' && <p className="muted">Aucune vidéo pour l’instant.</p>}
       </Card>
-      <Card className="profile-media-section"><h2>Mes vidéos</h2><p className="muted">Aucune vidéo pour l’instant.</p></Card>
       <Card><h2>Badges</h2><div className="badge-grid">{[
         ['Premier streak', streak > 0, <Flame key="streak" />], ['10 séances', workouts.length >= 10, <Trophy key="workouts" />],
         ['Force', volume >= 10000, <Dumbbell key="strength" />], ['Social', followers >= 10, <Users key="social" />],
@@ -1003,34 +1054,38 @@ function GymBroSection({ profile, refreshProfile }) {
   };
 
   return (
-    <Card className="gym-bro-card">
-      <div className="section-heading">
-        <div>
-          <h2>GymBro</h2>
-          {gymBro
-            ? <p>GymBro : <Link className="gym-bro-link" to={`/u/${gymBro.id}`}>@{gymBro.username}</Link></p>
-            : <p className="muted">GymBro : Aucun</p>}
-        </div>
-        <button className="button secondary" disabled={busy} onClick={() => setSearchOpen((open) => !open)}>
-          {gymBro ? 'Changer' : 'Ajouter un GymBro'}
-        </button>
+    <>
+      <div className="profile-gymbro-row">
+        {gymBro
+          ? <p>GymBro : <Link className="gym-bro-link" to={`/u/${gymBro.id}`}>@{gymBro.username}</Link></p>
+          : <p><button type="button" className="link-button" onClick={() => { setError(''); setSearchOpen(true); }}>Ajouter un GymBro</button></p>}
+        {gymBro && <button type="button" className="link-button" disabled={busy} onClick={() => { setError(''); setSearchOpen(true); }}>Modifier</button>}
       </div>
-      {gymBro && <button className="link-button gym-bro-remove" disabled={busy} onClick={() => updateGymBro(null)}>Retirer le GymBro</button>}
-      {searchOpen && <div className="gym-bro-search">
-        <label htmlFor="gym-bro-username">Rechercher un nom d’utilisateur</label>
-        <input id="gym-bro-username" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="@jeanmarc" autoCapitalize="none" />
-        {searching && <small className="muted">Recherche…</small>}
-        {!searching && query.trim().length >= 2 && results.length === 0 && !error && <small className="muted">Aucun utilisateur trouvé.</small>}
-        {results.length > 0 && <div className="gym-bro-results">{results.map((member) => (
-          <button type="button" key={member.id} disabled={busy} onClick={() => updateGymBro(member)}>
-            <Avatar src={member.avatar_url} name={member.display_name || member.username} size={34} />
-            <span><b>{member.display_name || member.username}</b><small>@{member.username}</small></span>
-            <Plus size={17} />
-          </button>
-        ))}</div>}
+      {error && !searchOpen && <ErrorMessage>{error}</ErrorMessage>}
+      {searchOpen && <div className="modal-backdrop" onClick={() => setSearchOpen(false)}>
+        <section className="card gym-bro-dialog" role="dialog" aria-modal="true" aria-labelledby="gym-bro-dialog-title" onClick={(event) => event.stopPropagation()}>
+          <div className="section-heading">
+            <h2 id="gym-bro-dialog-title">Choisir un GymBro</h2>
+            <button type="button" className="icon-button" aria-label="Fermer" onClick={() => setSearchOpen(false)}><X size={19} /></button>
+          </div>
+          <div className="gym-bro-search">
+            <label htmlFor="gym-bro-username">Rechercher un nom d’utilisateur</label>
+            <input id="gym-bro-username" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="@jeanmarc" autoCapitalize="none" autoFocus />
+            {searching && <small className="muted">Recherche…</small>}
+            {!searching && query.trim().length >= 2 && results.length === 0 && !error && <small className="muted">Aucun utilisateur trouvé.</small>}
+            {results.length > 0 && <div className="gym-bro-results">{results.map((member) => (
+              <button type="button" key={member.id} disabled={busy} onClick={() => updateGymBro(member)}>
+                <Avatar src={member.avatar_url} name={member.display_name || member.username} size={34} />
+                <span><b>{member.display_name || member.username}</b><small>@{member.username}</small></span>
+                <Plus size={17} />
+              </button>
+            ))}</div>}
+            {gymBro && <button type="button" className="link-button gym-bro-remove" disabled={busy} onClick={() => updateGymBro(null)}>Retirer le GymBro</button>}
+          </div>
+          <ErrorMessage>{error}</ErrorMessage>
+        </section>
       </div>}
-      <ErrorMessage>{error}</ErrorMessage>
-    </Card>
+    </>
   );
 }
 
@@ -1191,14 +1246,15 @@ function CreatePostScreen() {
       const extensionFor = (file) => file.type === 'image/png' ? 'png' : file.type === 'image/webp' ? 'webp' : 'jpg';
       const photoUrl = photo ? await uploadMedia(photo, 'posts', profile.id, extensionFor(photo)) : null;
       const selfieUrl = photo && selfie ? await uploadMedia(selfie, 'selfies', profile.id, extensionFor(selfie)) : null;
-      const { error: insertError } = await supabase.from('posts').insert({
+      const { data: insertedPost, error: insertError } = await supabase.from('posts').insert({
         user_id: profile.id,
         caption: caption.trim() || null,
         photo_url: photoUrl,
         selfie_url: selfieUrl,
         activity_type: 'workout',
-      });
+      }).select('id').single();
       if (insertError) throw insertError;
+      if (!insertedPost?.id) throw new Error('La publication n’a pas été confirmée par Supabase.');
       navigate('/');
     } catch (publishError) { setError(blankError(publishError)); }
     finally { setBusy(false); }
