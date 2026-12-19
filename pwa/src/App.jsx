@@ -1,0 +1,1365 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Link, NavLink as RouterNavLink, Navigate, Outlet, Route, Routes, useLocation, useNavigate, useParams } from 'react-router-dom';
+import {
+  Activity, ArrowLeft, ArrowUpRight, Bell, Camera, Check, ChevronLeft, ChevronRight, CircleHelp,
+  Clock3, Dumbbell, Flame, Heart, ImagePlus, LogOut, MapPin, MessageCircle, MessageSquare,
+  MoreHorizontal, Pause, Play, Plus, Search, Send, Settings, Share2, Shield, Sparkles, Timer,
+  UserPlus, Users, X, Zap, BarChart3, CalendarDays, EyeOff, Instagram, Mail, RefreshCw, Trophy,
+} from 'lucide-react';
+import { supabase } from './lib/supabase';
+import { useAuthStore } from './lib/authStore';
+import { estimatedOneRm, suggestedWeight } from './lib/strength';
+import { fileToDataUrl, uploadMedia } from './lib/media';
+import { exerciseCatalog, muscleGroups } from './lib/catalog';
+
+const blankError = (error) => error?.message || 'Une erreur est survenue.';
+const timeAgo = (value) => {
+  const mins = Math.max(0, Math.floor((Date.now() - new Date(value).getTime()) / 60000));
+  if (mins < 1) return 'à l’instant';
+  if (mins < 60) return `il y a ${mins} min`;
+  if (mins < 1440) return `il y a ${Math.floor(mins / 60)} h`;
+  return `il y a ${Math.floor(mins / 1440)} j`;
+};
+const initials = (value = '?') => value.slice(0, 1).toUpperCase();
+
+function Avatar({ src, name, size = 42 }) {
+  return src
+    ? <img className="avatar" style={{ width: size, height: size }} src={src} alt="" />
+    : <span className="avatar avatar-fallback" style={{ width: size, height: size }}>{initials(name)}</span>;
+}
+
+function SplashScreen() {
+  useEffect(() => {
+    const timer = setTimeout(() => document.documentElement.classList.add('app-ready'), 1500);
+    return () => clearTimeout(timer);
+  }, []);
+  return (
+    <div className="splash" aria-label="Axia">
+      <img src={`${import.meta.env.BASE_URL}axia-logo.svg`} alt="" />
+      <strong>AXIA</strong>
+    </div>
+  );
+}
+
+function App() {
+  const initialize = useAuthStore((state) => state.initialize);
+  const ready = useAuthStore((state) => state.ready);
+  const session = useAuthStore((state) => state.session);
+  const profile = useAuthStore((state) => state.profile);
+  const [splash, setSplash] = useState(true);
+
+  useEffect(() => { initialize(); }, [initialize]);
+  useEffect(() => {
+    const timer = setTimeout(() => setSplash(false), 1500);
+    return () => clearTimeout(timer);
+  }, []);
+
+  if (splash || !ready) return <SplashScreen />;
+  if (!session) return <LoginScreen />;
+  if (!profile) return <SplashScreen />;
+  return (
+    <div className="app-shell">
+      <Routes>
+        <Route element={<Layout />}>
+          <Route index element={<FeedScreen />} />
+          <Route path="train" element={<TrainScreen />} />
+          <Route path="workout" element={<WorkoutSessionScreen />} />
+          <Route path="group" element={<GroupScreen />} />
+          <Route path="gyms" element={<GymScreen />} />
+          <Route path="me" element={<YouScreen />} />
+          <Route path="u/:id" element={<PublicProfileScreen />} />
+          <Route path="comments/:postId" element={<CommentsScreen />} />
+          <Route path="create-post" element={<CreatePostScreen />} />
+          <Route path="create-story" element={<CreateStoryScreen />} />
+          <Route path="story/:userId" element={<StoryViewerScreen />} />
+          <Route path="leaderboard" element={<LeaderboardScreen />} />
+          <Route path="notifications" element={<NotificationsScreen />} />
+          <Route path="integrations" element={<IntegrationsScreen />} />
+          <Route path="challenges" element={<ChallengesScreen />} />
+          <Route path="contacts" element={<ContactsScreen />} />
+          <Route path="inbox" element={<ConversationsScreen />} />
+          <Route path="inbox/:userId" element={<ConversationThreadScreen />} />
+          <Route path="*" element={<Navigate to="/" replace />} />
+        </Route>
+      </Routes>
+    </div>
+  );
+}
+
+function LoginScreen() {
+  const [signup, setSignup] = useState(false);
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [displayName, setDisplayName] = useState('');
+  const [username, setUsername] = useState('');
+  const [invite, setInvite] = useState('');
+  const [oneRms, setOneRms] = useState({ bench_1rm: '', deadlift_1rm: '', squat_1rm: '' });
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const submit = async (event) => {
+    event.preventDefault();
+    setBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      if (signup) {
+        const code = invite.trim().toUpperCase();
+        const { data: valid, error: inviteError } = await supabase.rpc('check_invite_code', { p_code: code });
+        if (inviteError) throw inviteError;
+        if (!valid) throw new Error('Ce code d’invitation est invalide ou déjà utilisé.');
+        const { data, error: signUpError } = await supabase.auth.signUp({
+          email: email.trim().toLowerCase(),
+          password,
+          options: {
+            emailRedirectTo: `${window.location.origin}${import.meta.env.BASE_URL}`,
+            data: {
+              invite_code: code,
+              display_name: displayName.trim(),
+              username: username.trim().toLowerCase(),
+              bench_1rm: Number(oneRms.bench_1rm) || 0,
+              deadlift_1rm: Number(oneRms.deadlift_1rm) || 0,
+              squat_1rm: Number(oneRms.squat_1rm) || 0,
+            },
+          },
+        });
+        if (signUpError) throw signUpError;
+        if (!data.session) setNotice('Compte créé. Confirmez votre adresse avec le lien reçu par e-mail, puis connectez-vous.');
+      } else {
+        const { error: signInError } = await supabase.auth.signInWithPassword({
+          email: email.trim().toLowerCase(),
+          password,
+        });
+        if (signInError) throw signInError;
+      }
+    } catch (submitError) {
+      setError(blankError(submitError));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <main className="auth-page">
+      <div className="auth-card">
+        <div className="brand-lockup"><img src={`${import.meta.env.BASE_URL}axia-logo.svg`} alt="" /><span>AXIA</span></div>
+        <p className="eyebrow">ENTRAÎNEZ-VOUS ENSEMBLE</p>
+        <h1>{signup ? 'Rejoindre Axia' : 'Bienvenue'}</h1>
+        <p className="muted">{signup ? 'L’accès se fait uniquement avec un code d’invitation.' : 'Connectez-vous avec votre adresse e-mail.'}</p>
+        <form onSubmit={submit} className="stack">
+          {signup && <>
+            <label>Nom affiché<input required value={displayName} onChange={(event) => setDisplayName(event.target.value)} autoComplete="name" /></label>
+            <label>Nom d’utilisateur<input required value={username} onChange={(event) => setUsername(event.target.value)} autoCapitalize="none" /></label>
+            <label>Code d’invitation<input required value={invite} onChange={(event) => setInvite(event.target.value.toUpperCase())} placeholder="AXIA-XXXX-XXXX" autoCapitalize="characters" /></label>
+            <div className="one-rm-grid">
+              {[
+                ['bench_1rm', 'Bench (lbs)'],
+                ['deadlift_1rm', 'Deadlift (lbs)'],
+                ['squat_1rm', 'Squat (lbs)'],
+              ].map(([field, label]) => (
+                <label key={field}>{label}<input type="number" min="0" step="2.5" value={oneRms[field]} onChange={(event) => setOneRms((current) => ({ ...current, [field]: event.target.value }))} placeholder="0" /></label>
+              ))}
+            </div>
+          </>}
+          <label>Adresse e-mail<input required type="email" autoComplete="email" value={email} onChange={(event) => setEmail(event.target.value)} /></label>
+          <label>Mot de passe<input required type="password" minLength={8} autoComplete={signup ? 'new-password' : 'current-password'} value={password} onChange={(event) => setPassword(event.target.value)} /></label>
+          {error && <p className="error">{error}</p>}
+          {notice && <p className="success">{notice}</p>}
+          <button className="button primary wide" disabled={busy}>{busy ? 'Un instant…' : signup ? 'Créer mon compte' : 'Se connecter'}</button>
+        </form>
+        <button className="link-button" onClick={() => { setSignup(!signup); setError(''); setNotice(''); }}>
+          {signup ? 'Déjà membre ? Se connecter' : 'Vous avez un code ? Créer un compte'}
+        </button>
+      </div>
+    </main>
+  );
+}
+
+function Layout() {
+  const profile = useAuthStore((state) => state.profile);
+  const signOut = useAuthStore((state) => state.signOut);
+  const navigate = useNavigate();
+  const [unread, setUnread] = useState(0);
+  useEffect(() => {
+    if (!profile?.id) return;
+    supabase.from('notifications').select('id', { count: 'exact', head: true })
+      .eq('user_id', profile.id).eq('read', false)
+      .then(({ count, error }) => { if (!error) setUnread(count || 0); });
+  }, [profile?.id]);
+
+  return (
+    <>
+      <header className="topbar">
+        <Link to="/" className="brand-lockup"><img src={`${import.meta.env.BASE_URL}axia-logo.svg`} alt="" /><span>Axia</span></Link>
+        <div className="top-actions">
+          <Link className="icon-button" to="/notifications" aria-label="Notifications"><Bell size={20} />{unread > 0 && <i className="notification-dot" />}</Link>
+          <Link className="icon-button" to="/me" aria-label="Profil"><Avatar src={profile?.avatar_url} name={profile?.display_name} size={30} /></Link>
+          <button className="icon-button desktop-only" aria-label="Déconnexion" onClick={() => signOut().catch(() => navigate('/'))}><LogOut size={18} /></button>
+        </div>
+      </header>
+      <main className="content"><RoutesOutlet /></main>
+      <nav className="bottom-nav">
+        <NavLink to="/" icon={<Activity />} label="Accueil" />
+        <NavLink to="/train" icon={<Dumbbell />} label="Train" />
+        <NavLink to="/group" icon={<Users />} label="Groupe" />
+        <NavLink to="/gyms" icon={<MapPin />} label="Gyms" />
+        <NavLink to="/me" icon={<Avatar src={profile?.avatar_url} name={profile?.display_name} size={22} />} label="Vous" />
+      </nav>
+    </>
+  );
+}
+
+function RoutesOutlet() {
+  return <Outlet />;
+}
+
+function NavLink({ to, icon, label }) {
+  return <RouterNavLink to={to} end={to === '/'} className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>{icon}<span>{label}</span></RouterNavLink>;
+}
+
+function PageTitle({ children, detail, action }) {
+  return <div className="page-title"><div><h1>{children}</h1>{detail && <p className="muted">{detail}</p>}</div>{action}</div>;
+}
+
+function Card({ children, className = '' }) {
+  return <section className={`card ${className}`}>{children}</section>;
+}
+
+function ErrorMessage({ children }) {
+  return children ? <p className="error" role="alert">{children}</p> : null;
+}
+
+function Empty({ children }) {
+  return <div className="empty"><CircleHelp size={25} /><p>{children}</p></div>;
+}
+
+function StoryBar() {
+  const navigate = useNavigate();
+  const profile = useAuthStore((state) => state.profile);
+  const [stories, setStories] = useState([]);
+  useEffect(() => {
+    let active = true;
+    const timer = setTimeout(async () => {
+      const { data, error } = await supabase.from('stories').select('id,user_id,media_url,created_at,expires_at')
+        .gt('expires_at', new Date().toISOString()).order('created_at', { ascending: false }).limit(200);
+      if (error || !active) return;
+      const ids = [...new Set((data || []).map((story) => story.user_id))];
+      const profiles = ids.length ? await supabase.from('profiles').select('id,display_name,username,avatar_url').in('id', ids) : { data: [] };
+      if (profiles.error || !active) return;
+      const byId = new Map((profiles.data || []).map((item) => [item.id, item]));
+      const grouped = new Map();
+      (data || []).forEach((story) => {
+        const rows = grouped.get(story.user_id) || [];
+        rows.push(story);
+        grouped.set(story.user_id, rows);
+      });
+      setStories([...grouped].map(([userId, userStories]) => ({ userId, profile: byId.get(userId), stories: userStories })).filter((group) => group.profile));
+    }, 0);
+    return () => { active = false; clearTimeout(timer); };
+  }, []);
+
+  return (
+    <div className="story-bar">
+      {(() => {
+        const ownStory = stories.find((group) => group.userId === profile?.id);
+        return (
+          <button className="story-item" onClick={() => navigate(ownStory ? `/story/${profile.id}` : '/create-story')}>
+            <span className={`story-ring ${ownStory ? '' : 'empty-ring'}`}><Avatar src={profile?.avatar_url} name={profile?.display_name} size={58} />{!ownStory && <i>+</i>}</span>
+            <span>Votre story</span>
+          </button>
+        );
+      })()}
+      {stories.filter((group) => group.userId !== profile?.id).map((group) => (
+        <button key={group.userId} className="story-item" onClick={() => navigate(`/story/${group.userId}`)}>
+          <span className="story-ring"><Avatar src={group.profile.avatar_url} name={group.profile.display_name} size={58} /></span>
+          <span>{group.userId === profile?.id ? 'Votre story' : group.profile.display_name || group.profile.username}</span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function FeedScreen() {
+  const profile = useAuthStore((state) => state.profile);
+  const navigate = useNavigate();
+  const [posts, setPosts] = useState([]);
+  const [likes, setLikes] = useState(new Set());
+  const [query, setQuery] = useState('');
+  const [results, setResults] = useState([]);
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(true);
+  const load = useCallback(async () => {
+    const { data, error: feedError } = await supabase.rpc('get_personalized_feed', { limit_count: 40 });
+    if (feedError) throw feedError;
+    setPosts(data || []);
+    setLoading(false);
+  }, []);
+  useEffect(() => { load().catch((loadError) => { setError(blankError(loadError)); setLoading(false); }); }, [load]);
+  useEffect(() => {
+    if (!profile?.id) return;
+    supabase.from('likes').select('post_id').eq('user_id', profile.id)
+      .then(({ data, error: likeError }) => { if (!likeError) setLikes(new Set((data || []).map((row) => row.post_id))); });
+  }, [profile?.id]);
+  useEffect(() => {
+    let active = true;
+    const timer = setTimeout(async () => {
+      if (query.trim().length < 2) { setResults([]); return; }
+      const pattern = `%${query.trim().replace(/[%_,]/g, '')}%`;
+      const { data, error: searchError } = await supabase.from('profiles')
+        .select('id,display_name,username,avatar_url').or(`display_name.ilike.${pattern},username.ilike.${pattern}`).limit(10);
+      if (!active) return;
+      if (searchError) setError(blankError(searchError));
+      else setResults((data || []).filter((row) => row.id !== profile?.id));
+    }, 250);
+    return () => { active = false; clearTimeout(timer); };
+  }, [query, profile?.id]);
+
+  const toggleLike = async (post) => {
+    const wasLiked = likes.has(post.id);
+    setLikes((current) => { const next = new Set(current); wasLiked ? next.delete(post.id) : next.add(post.id); return next; });
+    setPosts((current) => current.map((item) => item.id === post.id
+      ? { ...item, likes_count: Math.max(0, Number(item.likes_count || 0) + (wasLiked ? -1 : 1)) } : item));
+    const result = wasLiked
+      ? await supabase.from('likes').delete().eq('user_id', profile.id).eq('post_id', post.id)
+      : await supabase.from('likes').insert({ user_id: profile.id, post_id: post.id });
+    if (result.error) {
+      setError(result.error.message);
+      load().catch((loadError) => setError(blankError(loadError)));
+    }
+  };
+
+  return (
+    <div className="feed-layout">
+      <section className="feed-main">
+        <PageTitle action={<button className="button primary" onClick={() => navigate('/create-post')}><Plus size={17} /> Publier</button>}>
+          <img className="title-mark" src={`${import.meta.env.BASE_URL}axia-mark.svg`} alt="" /> Axia
+        </PageTitle>
+        <label className="search-field"><Search size={19} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Rechercher des personnes" /><button className="icon-button" onClick={() => navigate('/inbox')} aria-label="Messages"><MessageSquare size={20} /></button></label>
+        {results.length > 0 && <Card className="search-results">{results.map((person) => <Link key={person.id} to={`/u/${person.id}`}><Avatar src={person.avatar_url} name={person.display_name} size={34} /><span><b>{person.display_name || person.username}</b><small>@{person.username}</small></span><ChevronRight size={17} /></Link>)}</Card>}
+        <StoryBar />
+        {error && <ErrorMessage>{error}</ErrorMessage>}
+        {loading ? <Card>Chargement du fil…</Card> : posts.length ? posts.map((post) => (
+          <PostCard key={post.id} post={post} liked={likes.has(post.id)} onLike={() => toggleLike(post)} />
+        )) : <Empty>Aucune publication pour le moment.</Empty>}
+      </section>
+      <aside className="feed-side">
+        <Card><p className="eyebrow">AXIA CLUB</p><h3>L’effort est meilleur ensemble.</h3><p className="muted">Retrouve tes amis, partage ta progression et garde le rythme.</p><Link className="button secondary wide" to="/leaderboard">Voir le classement</Link></Card>
+        <Card><h3>Ta progression</h3><p className="muted">Bench <b>{profile?.bench_1rm || '—'} lbs</b></p><p className="muted">Deadlift <b>{profile?.deadlift_1rm || '—'} lbs</b></p><p className="muted">Squat <b>{profile?.squat_1rm || '—'} lbs</b></p><Link to="/me">Voir mon profil <ArrowUpRight size={15} /></Link></Card>
+      </aside>
+    </div>
+  );
+}
+
+function PostCard({ post, liked, onLike, showActions = true }) {
+  const [error, setError] = useState('');
+  const share = async () => {
+    try {
+      if (navigator.share) await navigator.share({ title: 'Axia', text: post.caption || 'Ma séance sur Axia', url: window.location.href });
+      else await navigator.clipboard.writeText(window.location.href);
+    } catch (shareError) {
+      if (shareError.name !== 'AbortError') setError(blankError(shareError));
+    }
+  };
+  return (
+    <Card className="post-card">
+      <header className="post-header">
+        <Link to={`/u/${post.user_id}`} className="identity"><Avatar src={post.avatar_url} name={post.display_name || post.username} /><span><b>{post.display_name || post.username || 'Athlète'}</b><small>@{post.username} · {timeAgo(post.created_at)}</small></span></Link>
+        <button className="icon-button" aria-label="Plus"><MoreHorizontal size={20} /></button>
+      </header>
+      {post.photo_url && <div className="post-photo-wrap"><img className="post-photo" src={post.photo_url} alt="Publication Axia" />{post.selfie_url && <img className="post-selfie" src={post.selfie_url} alt="Selfie de séance" />}</div>}
+      {post.caption && <p className="post-caption"><b>{post.username}</b> {post.caption}</p>}
+      {post.music_title && <p className="post-meta">♫ {post.music_title}{post.music_artist ? ` — ${post.music_artist}` : ''}</p>}
+      {showActions && <>
+        <footer className="post-actions">
+          <button onClick={onLike} aria-label={liked ? 'Ne plus aimer' : 'Aimer'}><Heart size={20} fill={liked ? 'currentColor' : 'none'} className={liked ? 'liked' : ''} /><span>{post.likes_count || 0}</span></button>
+          <Link to={`/comments/${post.id}`}><MessageCircle size={20} /><span>{post.comments_count || 0}</span></Link>
+          <button onClick={share} aria-label="Partager"><Share2 size={19} /></button>
+        </footer>
+        <ErrorMessage>{error}</ErrorMessage>
+      </>}
+    </Card>
+  );
+}
+
+function OneRmSummary() {
+  const profile = useAuthStore((state) => state.profile);
+  return (
+    <div className="one-rm-cards">
+      {[
+        ['BENCH', profile?.bench_1rm],
+        ['DEADLIFT', profile?.deadlift_1rm],
+        ['SQUAT', profile?.squat_1rm],
+      ].map(([label, amount], index) => (
+        <Card key={label} className={`one-rm-card rm-${index}`}>
+          <span className="stat-icon"><Dumbbell size={17} /></span>
+          <span className="eyebrow">{label}</span>
+          <strong>{Number(amount) > 0 ? `${amount} lbs` : '—'}</strong>
+        </Card>
+      ))}
+    </div>
+  );
+}
+
+function TrainScreen() {
+  const navigate = useNavigate();
+  const [query, setQuery] = useState('');
+  const [group, setGroup] = useState('Tout');
+  const [exercises, setExercises] = useState(exerciseCatalog);
+  const [programs, setPrograms] = useState([]);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    let active = true;
+    Promise.all([
+      supabase.from('exercises').select('id,name,muscle_group').order('name').limit(200),
+      supabase.from('programs').select('*').order('created_at', { ascending: false }).limit(50),
+    ]).then(([exerciseResult, programResult]) => {
+      if (!active) return;
+      if (exerciseResult.error && programResult.error) setError(exerciseResult.error.message);
+      if (!exerciseResult.error && exerciseResult.data?.length) {
+        const merged = new Map(exerciseCatalog.map((exercise) => [exercise.name.toLowerCase(), exercise]));
+        exerciseResult.data.forEach((exercise) => merged.set(exercise.name.toLowerCase(), exercise));
+        setExercises([...merged.values()]);
+      }
+      if (!programResult.error) setPrograms(programResult.data || []);
+    }).catch((loadError) => { if (active) setError(blankError(loadError)); });
+    return () => { active = false; };
+  }, []);
+
+  const filtered = useMemo(() => exercises.filter((item) => (
+    (group === 'Tout' || item.muscle_group?.toLowerCase() === group.toLowerCase())
+    && item.name?.toLowerCase().includes(query.toLowerCase())
+  )), [exercises, group, query]);
+
+  const startProgram = async (program) => {
+    try {
+      const { data, error: programError } = await supabase.from('program_exercises')
+        .select('exercise_id,day_label,sets,reps,ordre').eq('program_id', program.id).order('ordre');
+      if (programError) throw programError;
+      const ids = [...new Set((data || []).map((row) => row.exercise_id).filter(Boolean))];
+      let byId = new Map();
+      if (ids.length) {
+        const result = await supabase.from('exercises').select('id,name,muscle_group').in('id', ids);
+        if (result.error) throw result.error;
+        byId = new Map((result.data || []).map((exercise) => [exercise.id, exercise]));
+      }
+      const selected = (data || []).map((row) => byId.get(row.exercise_id)).filter(Boolean);
+      navigate('/workout', { state: { title: program.name, exercises: selected } });
+    } catch (loadError) {
+      setError(blankError(loadError));
+    }
+  };
+
+  return (
+    <div className="page-stack">
+      <PageTitle detail="Programmes, exercices et progression">Entraînement</PageTitle>
+      <OneRmSummary />
+      <Card><h2>Programmes</h2><div className="program-grid">
+        {programs.length ? programs.map((program) => (
+          <button key={program.id} className="program-card" onClick={() => startProgram(program)}>
+            <span className="program-icon"><Zap size={20} /></span><b>{program.name}</b>
+            <small>{program.description || `${program.days_per_week || '—'} jours par semaine · ${program.level || 'Tous niveaux'}`}</small>
+            <span className="link-inline">Commencer <ArrowUpRight size={14} /></span>
+          </button>
+        )) : ['Push / Pull / Legs', 'Upper / Lower', 'Full Body'].map((title) => (
+          <button key={title} className="program-card" onClick={() => navigate('/workout', { state: { title, exercises: [] } })}>
+            <span className="program-icon"><Zap size={20} /></span><b>{title}</b><small>Programme libre · ajoutez vos exercices</small>
+            <span className="link-inline">Commencer <ArrowUpRight size={14} /></span>
+          </button>
+        ))}
+      </div></Card>
+      <Card>
+        <div className="section-heading"><div><h2>Bibliothèque d’exercices</h2><p className="muted">{exerciseCatalog.length} mouvements prêts à suivre</p></div></div>
+        <label className="search-field"><Search size={18} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Rechercher un exercice" /></label>
+        <div className="chip-row">{muscleGroups.map((item) => <button key={item} className={`chip ${group === item ? 'selected' : ''}`} onClick={() => setGroup(item)}>{item}</button>)}</div>
+        <ErrorMessage>{error}</ErrorMessage>
+        <div className="exercise-list">{filtered.map((item) => (
+          <div className="exercise-row" key={`${item.id}-${item.name}`}>
+            <span className="exercise-icon"><Dumbbell size={18} /></span>
+            <span className="exercise-info"><b>{item.name}</b><small>{item.muscle_group}</small></span>
+            <button className="icon-button accent-icon" aria-label={`Ajouter ${item.name}`} onClick={() => navigate('/workout', { state: { title: item.name, exercises: [item] } })}><Plus size={19} /></button>
+          </div>
+        ))}</div>
+      </Card>
+    </div>
+  );
+}
+
+function WorkoutSessionScreen() {
+  const navigate = useNavigate();
+  const { state } = useLocation();
+  const profile = useAuthStore((store) => store.profile);
+  const title = state?.title || 'Séance libre';
+  const [exercises, setExercises] = useState((state?.exercises || []).map((exercise) => ({
+    ...exercise,
+    sets: Array.from({ length: 3 }, (_, index) => ({ set_number: index + 1, weight: '', reps: '8' })),
+  })));
+  const [seconds, setSeconds] = useState(0);
+  const [showLibrary, setShowLibrary] = useState(false);
+  const [filter, setFilter] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    const timer = setInterval(() => setSeconds((value) => value + 1), 1000);
+    return () => clearInterval(timer);
+  }, []);
+  const elapsed = `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
+  const addExercise = (exercise) => {
+    if (!exercises.some((item) => item.name === exercise.name)) {
+      setExercises((current) => [...current, {
+        ...exercise,
+        id: String(exercise.id).startsWith('axia-') ? null : exercise.id,
+        sets: Array.from({ length: 3 }, (_, index) => ({ set_number: index + 1, weight: '', reps: '8' })),
+      }]);
+    }
+    setShowLibrary(false);
+  };
+  const updateSet = (exerciseIndex, setIndex, field, value) => {
+    setExercises((current) => current.map((exercise, index) => index !== exerciseIndex ? exercise : ({
+      ...exercise, sets: exercise.sets.map((set, position) => position !== setIndex ? set : { ...set, [field]: value }),
+    })));
+  };
+  const save = async () => {
+    const resolved = exercises.flatMap((exercise) => exercise.sets.map((set) => {
+      const weight = Number(set.weight) || suggestedWeight(exercise.name, profile, Number(set.reps) || 8);
+      return { exercise, set, weight };
+    }).filter((row) => row.weight > 0 && Number(row.set.reps) > 0));
+    if (!resolved.length) { setError('Ajoutez un exercice avec un 1RM configuré ou saisissez un poids.'); return; }
+    setBusy(true);
+    setError('');
+    let workoutId;
+    try {
+      const { data: workout, error: workoutError } = await supabase.from('workouts').insert({
+        user_id: profile.id,
+        title,
+        duration_min: Math.max(1, Math.round(seconds / 60)),
+      }).select('id').single();
+      if (workoutError) throw workoutError;
+      workoutId = workout.id;
+      const { error: setsError } = await supabase.from('workout_sets').insert(resolved.map(({ exercise, set, weight }) => ({
+        workout_id: workoutId,
+        exercise_id: exercise.id || null,
+        exercise_name: exercise.name,
+        set_number: set.set_number,
+        weight_kg: Number((weight / 2.2046226218).toFixed(2)),
+        reps: Number(set.reps),
+      })));
+      if (setsError) throw setsError;
+      navigate('/me');
+    } catch (saveError) {
+      if (workoutId) await supabase.from('workouts').delete().eq('id', workoutId);
+      setError(blankError(saveError));
+    } finally { setBusy(false); }
+  };
+  if (showLibrary) {
+    const list = exerciseCatalog.filter((item) => `${item.name} ${item.muscle_group}`.toLowerCase().includes(filter.toLowerCase()));
+    return <div className="page-stack"><PageTitle action={<button className="button secondary" onClick={() => setShowLibrary(false)}><ArrowLeft size={16} /> Retour</button>}>Ajouter un exercice</PageTitle><label className="search-field"><Search size={18} /><input value={filter} onChange={(event) => setFilter(event.target.value)} placeholder="Rechercher" /></label>{list.map((item) => <button key={item.id} className="exercise-row clickable" onClick={() => addExercise(item)}><Dumbbell size={18} /><span className="exercise-info"><b>{item.name}</b><small>{item.muscle_group}</small></span><Plus size={18} /></button>)}</div>;
+  }
+  return (
+    <div className="page-stack">
+      <PageTitle action={<span className="timer-badge"><Timer size={17} /> {elapsed}</span>}>{title}</PageTitle>
+      <div className="info-banner"><Sparkles size={17} /> Les poids suggérés s’affichent selon vos 1RM et la formule Epley.</div>
+      {exercises.map((exercise, exerciseIndex) => (
+        <Card key={`${exercise.id}-${exercise.name}-${exerciseIndex}`}>
+          <div className="section-heading"><h2>{exercise.name}</h2><button className="icon-button" aria-label="Retirer l’exercice" onClick={() => setExercises((current) => current.filter((_, index) => index !== exerciseIndex))}><X size={17} /></button></div>
+          <div className="set-head"><span>Série</span><span>Poids (lbs)</span><span>Rép.</span><span /></div>
+          {exercise.sets.map((set, setIndex) => {
+            const suggestion = suggestedWeight(exercise.name, profile, Number(set.reps) || 8);
+            return <div className="set-row" key={set.set_number}><span>{set.set_number}</span><input type="number" min="0" step="2.5" value={set.weight} onChange={(event) => updateSet(exerciseIndex, setIndex, 'weight', event.target.value)} placeholder={suggestion ? `${suggestion}` : '—'} /><input type="number" min="1" value={set.reps} onChange={(event) => updateSet(exerciseIndex, setIndex, 'reps', event.target.value)} /><button className="icon-button" aria-label="Valider la série" onClick={() => updateSet(exerciseIndex, setIndex, 'weight', set.weight || String(suggestion || ''))}><Check size={17} /></button></div>;
+          })}
+          <button className="link-button" onClick={() => setExercises((current) => current.map((item, index) => index === exerciseIndex ? { ...item, sets: [...item.sets, { set_number: item.sets.length + 1, weight: '', reps: '8' }] } : item))}><Plus size={15} /> Ajouter une série</button>
+        </Card>
+      ))}
+      <button className="button secondary wide" onClick={() => setShowLibrary(true)}><Plus size={17} /> Ajouter un exercice</button>
+      <ErrorMessage>{error}</ErrorMessage>
+      <button className="button primary wide" disabled={busy || !exercises.length} onClick={save}>{busy ? 'Enregistrement…' : 'Terminer et enregistrer'}</button>
+    </div>
+  );
+}
+
+function GroupScreen() {
+  const profile = useAuthStore((state) => state.profile);
+  const [events, setEvents] = useState([]);
+  const [joined, setJoined] = useState(new Set());
+  const [error, setError] = useState('');
+  const load = useCallback(async () => {
+    const [eventsResult, joinsResult] = await Promise.all([
+      supabase.from('events').select('*').gte('event_date', new Date().toISOString().slice(0, 10)).order('event_date', { ascending: true }).limit(100),
+      supabase.from('event_participants').select('event_id').eq('user_id', profile.id),
+    ]);
+    const queryError = eventsResult.error || joinsResult.error;
+    if (queryError) throw queryError;
+    setEvents(eventsResult.data || []);
+    setJoined(new Set((joinsResult.data || []).map((item) => item.event_id)));
+  }, [profile.id]);
+  useEffect(() => { load().catch((loadError) => setError(blankError(loadError))); }, [load]);
+  const toggle = async (event) => {
+    const has = joined.has(event.id);
+    const result = has
+      ? await supabase.from('event_participants').delete().eq('event_id', event.id).eq('user_id', profile.id)
+      : await supabase.from('event_participants').insert({ event_id: event.id, user_id: profile.id });
+    if (result.error) setError(result.error.message);
+    else setJoined((current) => { const next = new Set(current); has ? next.delete(event.id) : next.add(event.id); return next; });
+  };
+  return <div className="page-stack"><PageTitle detail="Retrouvez votre communauté et entraînez-vous ensemble">Groupe</PageTitle>{error && <ErrorMessage>{error}</ErrorMessage>}{events.length ? events.map((event) => <Card key={event.id} className="event-card"><span className="event-icon"><Users size={20} /></span><div className="event-info"><h3>{event.title}</h3><p className="muted">{event.description || event.location || 'Événement Axia'}</p>  <small><CalendarDays size={14} /> {event.event_date ? new Date(`${event.event_date}T12:00:00`).toLocaleDateString('fr-FR') : 'Date à confirmer'} {event.location && ` · ${event.location}`}</small></div><button className={`button ${joined.has(event.id) ? 'secondary' : 'primary'}`} onClick={() => toggle(event)}>{joined.has(event.id) ? 'Inscrit ✓' : 'Participer'}</button></Card>) : <Empty>Aucun événement à venir.</Empty>}</div>;
+}
+
+function GymScreen() {
+  const profile = useAuthStore((state) => state.profile);
+  const [places, setPlaces] = useState([]);
+  const [query, setQuery] = useState('');
+  const [filter, setFilter] = useState('Tout');
+  const [checkIn, setCheckIn] = useState(null);
+  const [nearby, setNearby] = useState([]);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const seen = useRef(new Set());
+  const load = useCallback(async () => {
+    const [placesResult, presenceResult] = await Promise.all([
+      supabase.from('places').select('*').order('name'),
+      supabase.from('gym_presence').select('place_id,expires_at').eq('user_id', profile.id).gt('expires_at', new Date().toISOString()).maybeSingle(),
+    ]);
+    if (placesResult.error || presenceResult.error) throw placesResult.error || presenceResult.error;
+    setPlaces(placesResult.data || []);
+    setCheckIn(presenceResult.data || null);
+  }, [profile.id]);
+  useEffect(() => { load().catch((loadError) => setError(blankError(loadError))); }, [load]);
+  const checkPresence = useCallback(async (placeId) => {
+    const { data, error: presenceError } = await supabase.rpc('get_gym_presence', { p_place_id: placeId });
+    if (presenceError) throw presenceError;
+    setNearby(data || []);
+    const newPeople = (data || []).filter((person) => !seen.current.has(person.user_id));
+    (data || []).forEach((person) => seen.current.add(person.user_id));
+    if (newPeople.length) {
+      const person = newPeople[0];
+      if (window.confirm(`${person.display_name || person.username} s’entraîne aussi ici. Voir son profil ?`)) window.location.assign(`${import.meta.env.BASE_URL}u/${person.user_id}`);
+    }
+  }, []);
+  useEffect(() => {
+    if (!checkIn) return undefined;
+    let active = true;
+    const refresh = () => checkPresence(checkIn.place_id).catch((loadError) => { if (active) setError(blankError(loadError)); });
+    const timer = setInterval(refresh, 12000);
+    const initial = setTimeout(refresh, 0);
+    return () => { active = false; clearInterval(timer); clearTimeout(initial); };
+  }, [checkIn, checkPresence]);
+  const filtered = places.filter((place) => (filter === 'Tout' || place.type?.toLowerCase().includes(filter.toLowerCase())) && `${place.name} ${place.address || ''}`.toLowerCase().includes(query.toLowerCase()));
+  const start = async (place) => {
+    setBusy(true);
+    try {
+      const now = new Date();
+      const { error: checkError } = await supabase.from('gym_presence').upsert({ user_id: profile.id, place_id: place.id, started_at: now.toISOString(), expires_at: new Date(now.getTime() + 10800000).toISOString() }, { onConflict: 'user_id' });
+      if (checkError) throw checkError;
+      seen.current.clear();
+      setNearby([]);
+      setCheckIn({ place_id: place.id, expires_at: new Date(now.getTime() + 10800000).toISOString() });
+    } catch (checkError) { setError(blankError(checkError)); }
+    finally { setBusy(false); }
+  };
+  const end = async () => {
+    const { error: endError } = await supabase.from('gym_presence').delete().eq('user_id', profile.id);
+    if (endError) setError(endError.message); else { setCheckIn(null); setNearby([]); seen.current.clear(); }
+  };
+  return <div className="page-stack"><PageTitle detail="Check-in manuel, visible par défaut et expiré après 3 heures">Gyms</PageTitle>{checkIn && <Card className="presence-card"><div><b>Vous vous entraînez ici</b><p className="muted">Les membres présents et visibles dans cette salle apparaissent ici.</p></div><button className="button secondary" onClick={end}>Terminer</button>{nearby.map((person) => <Link className="presence-person" key={person.user_id} to={`/u/${person.user_id}`}><Avatar name={person.display_name} src={person.avatar_url} size={34} /><b>{person.display_name || person.username}</b><span>s’entraîne aussi ici</span></Link>)}</Card>}<label className="search-field"><Search size={18} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Rechercher une salle ou un lieu" /></label><div className="chip-row">{['Tout', 'gym', 'Suppléments', 'Santé'].map((item) => <button className={`chip ${filter === item ? 'selected' : ''}`} key={item} onClick={() => setFilter(item)}>{item === 'gym' ? 'Gyms' : item}</button>)}</div>{error && <ErrorMessage>{error}</ErrorMessage>}{filtered.length ? filtered.map((place) => <Card key={place.id} className="place-card"><span className="place-pin"><MapPin size={20} /></span><div className="place-info"><b>{place.name}</b><small>{place.address || place.type || 'Salle Axia'}</small>{place.extra && <small>{place.extra}</small>}</div>{(place.type?.toLowerCase().includes('gym') || place.type?.toLowerCase().includes('salle')) && <button className="button primary" disabled={busy || checkIn?.place_id === place.id} onClick={() => start(place)}>{checkIn?.place_id === place.id ? 'Ici ✓' : 'Check-in'}</button>}</Card>) : <Empty>Aucun lieu trouvé.</Empty>}</div>;
+}
+
+function StrengthChart({ points }) {
+  const width = 720;
+  const height = 220;
+  const padding = { top: 20, right: 24, bottom: 30, left: 44 };
+  const values = points.flatMap((point) => [point.bench, point.deadlift, point.squat]).filter((value) => value > 0);
+  const max = Math.max(100, ...values) * 1.12;
+  const min = 0;
+  const x = (index) => padding.left + index * ((width - padding.left - padding.right) / Math.max(points.length - 1, 1));
+  const y = (value) => height - padding.bottom - ((value - min) / (max - min)) * (height - padding.top - padding.bottom);
+  const series = [
+    { key: 'bench', color: '#ef4444', label: 'Bench' },
+    { key: 'deadlift', color: '#1e6fff', label: 'Deadlift' },
+    { key: 'squat', color: '#ec4899', label: 'Squat' },
+  ];
+  return (
+    <div className="chart-wrap">
+      <div className="chart-legend">{series.map((item) => <span key={item.key}><i style={{ background: item.color }} />{item.label}</span>)}</div>
+      <svg viewBox={`0 0 ${width} ${height}`} role="img" aria-label="Progression des 1RM en livres">
+        {[0, 0.25, 0.5, 0.75, 1].map((step) => <g key={step}><line x1={padding.left} x2={width - padding.right} y1={y(max * step)} y2={y(max * step)} className="chart-grid" /><text x="4" y={y(max * step) + 4} className="chart-label">{Math.round(max * step)}</text></g>)}
+        {series.map((item) => {
+          const valid = points.map((point, index) => ({ index, value: point[item.key] })).filter((point) => point.value > 0);
+          if (!valid.length) return null;
+          const path = valid.map((point, position) => `${position ? 'L' : 'M'} ${x(point.index)} ${y(point.value)}`).join(' ');
+          return <g key={item.key}><path d={path} fill="none" stroke={item.color} strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />{valid.map((point) => <circle key={point.index} cx={x(point.index)} cy={y(point.value)} r="4" fill={item.color} />)}</g>;
+        })}
+        {points.map((point, index) => index % 2 === 0 && <text key={point.label} x={x(index)} y={height - 7} textAnchor="middle" className="chart-label">{point.label}</text>)}
+      </svg>
+    </div>
+  );
+}
+
+function useStrengthHistory(userId, profile) {
+  const [points, setPoints] = useState([]);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    let active = true;
+    const load = async () => {
+      const { data, error: setsError } = await supabase.from('workout_sets')
+        .select('exercise_name,weight_kg,reps,workout:workouts!inner(created_at,user_id)')
+        .eq('workout.user_id', userId).order('created_at', { referencedTable: 'workouts', ascending: true }).limit(2000);
+      if (setsError) throw setsError;
+      const weeks = Array.from({ length: 10 }, (_, index) => {
+        const date = new Date();
+        date.setDate(date.getDate() - (9 - index) * 7);
+        date.setHours(0, 0, 0, 0);
+        const weekStart = new Date(date);
+        weekStart.setDate(date.getDate() - date.getDay());
+        return { date: weekStart, label: weekStart.toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' }), bench: 0, deadlift: 0, squat: 0 };
+      });
+      for (const row of data || []) {
+        const name = row.exercise_name?.toLowerCase() || '';
+        const field = /bench|chest press|développé couché/i.test(name) ? 'bench'
+          : /deadlift|soulevé de terre/i.test(name) ? 'deadlift'
+            : /squat/i.test(name) ? 'squat' : null;
+        if (!field) continue;
+        const at = new Date(row.workout.created_at);
+        const week = weeks.findLast((candidate) => at >= candidate.date);
+        if (!week) continue;
+        const e1rmLbs = estimatedOneRm(Number(row.weight_kg) * 2.2046226218, row.reps);
+        week[field] = Math.max(week[field], Math.round(e1rmLbs));
+      }
+      if (!weeks[0].bench && Number(profile?.bench_1rm)) weeks[0].bench = Number(profile.bench_1rm);
+      if (!weeks[0].deadlift && Number(profile?.deadlift_1rm)) weeks[0].deadlift = Number(profile.deadlift_1rm);
+      if (!weeks[0].squat && Number(profile?.squat_1rm)) weeks[0].squat = Number(profile.squat_1rm);
+      if (active) setPoints(weeks);
+    };
+    load().catch((loadError) => { if (active) setError(blankError(loadError)); });
+    return () => { active = false; };
+  }, [profile?.bench_1rm, profile?.deadlift_1rm, profile?.squat_1rm, userId]);
+  return { points, error };
+}
+
+function YouScreen() {
+  const profile = useAuthStore((state) => state.profile);
+  const refreshProfile = useAuthStore((state) => state.refreshProfile);
+  const signOut = useAuthStore((state) => state.signOut);
+  const [workouts, setWorkouts] = useState([]);
+  const [volume, setVolume] = useState(0);
+  const [followers, setFollowers] = useState(0);
+  const [following, setFollowing] = useState(0);
+  const [error, setError] = useState('');
+  const { points, error: chartError } = useStrengthHistory(profile.id, profile);
+  useEffect(() => {
+    let active = true;
+    const load = async () => {
+      const [workoutResult, followersResult, followingResult] = await Promise.all([
+        supabase.from('workouts').select('*').eq('user_id', profile.id).order('created_at', { ascending: false }).limit(200),
+        supabase.from('follows').select('*', { count: 'exact', head: true }).eq('following_id', profile.id),
+        supabase.from('follows').select('*', { count: 'exact', head: true }).eq('follower_id', profile.id),
+      ]);
+      const queryError = workoutResult.error || followersResult.error || followingResult.error;
+      if (queryError) throw queryError;
+      const workoutIds = (workoutResult.data || []).map((workout) => workout.id);
+      if (workoutIds.length) {
+        const { data: sets, error: setsError } = await supabase.from('workout_sets')
+          .select('weight_kg,reps').in('workout_id', workoutIds);
+        if (setsError) throw setsError;
+        if (active) setVolume((sets || []).reduce((sum, set) => sum + Number(set.weight_kg || 0) * Number(set.reps || 0) * 2.2046226218, 0));
+      } else if (active) setVolume(0);
+      if (active) {
+        setWorkouts(workoutResult.data || []);
+        setFollowers(followersResult.count || 0);
+        setFollowing(followingResult.count || 0);
+      }
+    };
+    load().catch((loadError) => setError(blankError(loadError)));
+    return () => { active = false; };
+  }, [profile.id]);
+  const [busy, setBusy] = useState(false);
+  const [edit, setEdit] = useState(false);
+  const [editName, setEditName] = useState(profile.display_name || '');
+  const [editBio, setEditBio] = useState(profile.bio || '');
+  const saveProfile = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      const { error: saveError } = await supabase.from('profiles').update({ display_name: editName.trim(), bio: editBio.trim() }).eq('id', profile.id);
+      if (saveError) throw saveError;
+      await refreshProfile();
+      setEdit(false);
+    } catch (saveError) {
+      setError(blankError(saveError));
+    } finally { setBusy(false); }
+  };
+  const totalMinutes = workouts.reduce((sum, workout) => sum + Number(workout.duration_min || 0), 0);
+  const days = new Set(workouts.map((workout) => workout.created_at.slice(0, 10)));
+  const streak = (() => {
+    let cursor = new Date();
+    cursor.setUTCHours(0, 0, 0, 0);
+    if (!days.has(cursor.toISOString().slice(0, 10))) cursor.setUTCDate(cursor.getUTCDate() - 1);
+    let count = 0;
+    while (days.has(cursor.toISOString().slice(0, 10))) {
+      count += 1;
+      cursor.setUTCDate(cursor.getUTCDate() - 1);
+    }
+    return count;
+  })();
+  return (
+    <div className="page-stack">
+      <PageTitle action={<Link className="icon-button" to="/integrations" aria-label="Réglages"><Settings size={19} /></Link>}>Profil</PageTitle>
+      <Card className="profile-card"><Avatar src={profile.avatar_url} name={profile.display_name} size={76} /><div className="profile-main"><h2>{profile.display_name || 'Athlète Axia'}</h2><p className="muted">@{profile.username}</p>{profile.bio && <p>{profile.bio}</p>}<div className="profile-counts"><b>{followers}</b> abonnés <b>{following}</b> abonnements</div></div><button className="button secondary" onClick={() => setEdit(!edit)}>Modifier</button></Card>
+      {edit && <Card className="stack"><label>Nom affiché<input value={editName} onChange={(event) => setEditName(event.target.value)} /></label><label>Bio<textarea value={editBio} onChange={(event) => setEditBio(event.target.value)} maxLength={160} /></label><button className="button primary" disabled={busy} onClick={saveProfile}>{busy ? 'Enregistrement…' : 'Enregistrer'}</button></Card>}
+      <div className="stat-grid"><Stat label="Séances" value={workouts.length} icon={<Dumbbell />} /><Stat label="Temps" value={`${Math.floor(totalMinutes / 60)} h`} icon={<Clock3 />} /><Stat label="Volume" value={`${volume.toLocaleString('fr-CA')} lbs`} icon={<BarChart3 />} /><Stat label="Streak" value={`${streak} j`} icon={<Flame />} /></div>
+      <Card><div className="section-heading"><div><h2>Progression de force</h2><p className="muted">Estimation 1RM par semaine · lbs</p></div></div><StrengthChart points={points} /><ErrorMessage>{chartError}</ErrorMessage></Card>
+      <Card><h2>Badges</h2><div className="badge-grid">{[
+        ['Premier streak', streak > 0, <Flame />], ['10 séances', workouts.length >= 10, <Trophy />],
+        ['Force', volume >= 10000, <Dumbbell />], ['Social', followers >= 10, <Users />],
+      ].map(([label, unlocked, icon]) => <div key={label} className={`badge ${unlocked ? 'earned' : ''}`}>{icon}<span>{label}</span></div>)}</div></Card>
+      <div className="section-heading"><h2>Journal d’entraînement</h2><Link to="/train" className="link-inline">Nouvelle séance <Plus size={15} /></Link></div>
+      {workouts.slice(0, 12).map((workout) => <Card className="workout-history" key={workout.id}><span className="exercise-icon"><Dumbbell size={18} /></span><div><b>{workout.title}</b><small>{workout.duration_min || 0} min · {new Date(workout.created_at).toLocaleDateString('fr-FR')}</small></div></Card>)}
+      <ErrorMessage>{error}</ErrorMessage>
+      <button className="button secondary" onClick={() => signOut().catch((signOutError) => setError(blankError(signOutError)))}><LogOut size={16} /> Se déconnecter</button>
+    </div>
+  );
+}
+
+function Stat({ label, value, icon }) {
+  return <Card className="stat-card"><span>{icon}</span><b>{value}</b><small>{label}</small></Card>;
+}
+
+function PublicProfileScreen() {
+  const { id } = useParams();
+  const ownProfile = useAuthStore((state) => state.profile);
+  const [profile, setProfile] = useState(null);
+  const [posts, setPosts] = useState([]);
+  const [workouts, setWorkouts] = useState([]);
+  const [tab, setTab] = useState('Activités');
+  const [following, setFollowing] = useState(false);
+  const [counts, setCounts] = useState({ followers: 0, following: 0 });
+  const [error, setError] = useState('');
+  const { points, error: chartError } = useStrengthHistory(id, profile || {});
+  useEffect(() => {
+    let active = true;
+    const load = async () => {
+      const [profileResult, postResult, workoutResult, followerResult, followingResult] = await Promise.all([
+        supabase.from('profiles').select('*').eq('id', id).single(),
+        supabase.from('posts').select('*').eq('user_id', id).order('created_at', { ascending: false }).limit(100),
+        supabase.from('workouts').select('*').eq('user_id', id).order('created_at', { ascending: false }).limit(100),
+        supabase.from('follows').select('*', { count: 'exact', head: true }).eq('following_id', id),
+        supabase.from('follows').select('*', { count: 'exact', head: true }).eq('follower_id', id),
+      ]);
+      const queryError = [profileResult, postResult, workoutResult, followerResult, followingResult].find((item) => item.error)?.error;
+      if (queryError) throw queryError;
+      if (!active) return;
+      setProfile(profileResult.data);
+      setPosts(postResult.data || []);
+      setWorkouts(workoutResult.data || []);
+      setCounts({ followers: followerResult.count || 0, following: followingResult.count || 0 });
+      if (ownProfile.id !== id) {
+        const relation = await supabase.from('follows').select('following_id').eq('follower_id', ownProfile.id).eq('following_id', id).maybeSingle();
+        if (relation.error) throw relation.error;
+        if (active) setFollowing(Boolean(relation.data));
+      }
+    };
+    load().catch((loadError) => setError(blankError(loadError)));
+    return () => { active = false; };
+  }, [id, ownProfile.id]);
+  const toggleFollow = async () => {
+    const result = following
+      ? await supabase.from('follows').delete().eq('follower_id', ownProfile.id).eq('following_id', id)
+      : await supabase.from('follows').insert({ follower_id: ownProfile.id, following_id: id });
+    if (result.error) setError(result.error.message);
+    else { setFollowing(!following); setCounts((current) => ({ ...current, followers: current.followers + (following ? -1 : 1) })); }
+  };
+  if (!profile) return <div className="page-stack"><ErrorMessage>{error}</ErrorMessage><Card>Chargement du profil…</Card></div>;
+  return (
+    <div className="page-stack">
+      <PageTitle action={<button className="icon-button" onClick={() => history.back()} aria-label="Retour"><ArrowLeft size={19} /></button>}>Profil</PageTitle>
+      <Card className="profile-card"><Avatar src={profile.avatar_url} name={profile.display_name} size={76} /><div className="profile-main"><h2>{profile.display_name}</h2><p className="muted">@{profile.username}</p><div className="profile-counts"><b>{counts.followers}</b> abonnés <b>{counts.following}</b> abonnements</div></div>{ownProfile.id !== id && <><button className={`button ${following ? 'secondary' : 'primary'}`} onClick={toggleFollow}>{following ? 'Abonné ✓' : 'Suivre'}</button><Link className="button secondary" to={`/inbox/${id}`} aria-label="Envoyer un message"><MessageSquare size={17} /> Message</Link></>}</Card>
+      <div className="tabs">{['Activités', 'Photos', 'Stats'].map((item) => <button key={item} className={tab === item ? 'active' : ''} onClick={() => setTab(item)}>{item}</button>)}</div>
+      {tab === 'Activités' && <>{posts.map((post) => <PostCard key={post.id} post={post} showActions={false} />)}{workouts.map((workout) => <Card className="workout-history" key={workout.id}><Dumbbell size={18} /><div><b>{workout.title}</b><small>{workout.duration_min || 0} min · {new Date(workout.created_at).toLocaleDateString('fr-FR')}</small></div></Card>)}</>}
+      {tab === 'Photos' && <div className="photo-grid">{posts.filter((post) => post.photo_url).map((post) => <img key={post.id} src={post.photo_url} alt="" />)}</div>}
+      {tab === 'Stats' && <Card><div className="stat-grid"><Stat label="Séances" value={workouts.length} icon={<Dumbbell />} /><Stat label="Bench" value={`${profile.bench_1rm || 0} lbs`} icon={<Activity />} /><Stat label="Deadlift" value={`${profile.deadlift_1rm || 0} lbs`} icon={<Activity />} /><Stat label="Squat" value={`${profile.squat_1rm || 0} lbs`} icon={<Activity />} /></div><StrengthChart points={points} /><ErrorMessage>{chartError}</ErrorMessage></Card>}
+      {error && <ErrorMessage>{error}</ErrorMessage>}
+    </div>
+  );
+}
+
+function CommentsScreen() {
+  const { postId } = useParams();
+  const profile = useAuthStore((state) => state.profile);
+  const [comments, setComments] = useState([]);
+  const [text, setText] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const load = useCallback(async () => {
+    const { data, error: commentsError } = await supabase.from('comments')
+      .select('id,post_id,user_id,text,created_at').eq('post_id', postId).order('created_at');
+    if (commentsError) throw commentsError;
+    const ids = [...new Set((data || []).map((row) => row.user_id))];
+    const people = ids.length ? await supabase.from('profiles').select('id,display_name,username,avatar_url').in('id', ids) : { data: [], error: null };
+    if (people.error) throw people.error;
+    const byId = new Map((people.data || []).map((person) => [person.id, person]));
+    setComments((data || []).map((comment) => ({ ...comment, author: byId.get(comment.user_id) })));
+  }, [postId]);
+  useEffect(() => { load().catch((loadError) => setError(blankError(loadError))); }, [load]);
+  const send = async (event) => {
+    event.preventDefault();
+    const body = text.trim();
+    if (!body) return;
+    setBusy(true);
+    setError('');
+    const { data, error: sendError } = await supabase.from('comments')
+      .insert({ post_id: postId, user_id: profile.id, text: body })
+      .select('id,post_id,user_id,text,created_at').single();
+    if (sendError) setError(sendError.message);
+    else { setComments((current) => [...current, { ...data, author: profile }]); setText(''); }
+    setBusy(false);
+  };
+  return <div className="page-stack"><PageTitle action={<Link className="button secondary" to="/"><ArrowLeft size={16} /> Accueil</Link>}>Commentaires</PageTitle>{comments.length ? comments.map((comment) => <Card className="comment-row" key={comment.id}><Avatar src={comment.author?.avatar_url} name={comment.author?.display_name} size={36} /><div><b>{comment.author?.display_name || comment.author?.username || 'Membre'}</b><small>{timeAgo(comment.created_at)}</small><p>{comment.text}</p></div></Card>) : <Empty>Soyez le premier à commenter.</Empty>}<form className="comment-form" onSubmit={send}><input value={text} onChange={(event) => setText(event.target.value)} placeholder="Écrire un commentaire…" maxLength={1000} /><button className="button primary" disabled={busy || !text.trim()}><Send size={17} /> Envoyer</button></form><ErrorMessage>{error}</ErrorMessage></div>;
+}
+
+function CreatePostScreen() {
+  const navigate = useNavigate();
+  const profile = useAuthStore((state) => state.profile);
+  const [photo, setPhoto] = useState(null);
+  const [selfie, setSelfie] = useState(null);
+  const [caption, setCaption] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const publish = async (event) => {
+    event.preventDefault();
+    if (!photo) { setError('Choisissez une photo pour publier votre entraînement.'); return; }
+    setBusy(true);
+    setError('');
+    try {
+      const photoUrl = await uploadMedia(photo, 'posts', profile.id, photo.type.includes('png') ? 'png' : 'jpg');
+      const selfieUrl = selfie ? await uploadMedia(selfie, 'selfies', profile.id, selfie.type.includes('png') ? 'png' : 'jpg') : null;
+      const { error: insertError } = await supabase.from('posts').insert({
+        user_id: profile.id,
+        caption: caption.trim() || null,
+        photo_url: photoUrl,
+        selfie_url: selfieUrl,
+        activity_type: 'workout',
+      });
+      if (insertError) throw insertError;
+      navigate('/');
+    } catch (publishError) { setError(blankError(publishError)); }
+    finally { setBusy(false); }
+  };
+  return <div className="page-stack narrow"><PageTitle>Nouvelle publication</PageTitle><Card><form className="stack" onSubmit={publish}><div className="capture-pickers"><label className="file-picker"><Camera size={22} /><b>Photo entraînement</b><small>Caméra arrière</small><input type="file" accept="image/*" capture="environment" onChange={(event) => setPhoto(event.target.files?.[0] || null)} /></label><label className="file-picker"><ImagePlus size={22} /><b>Selfie</b><small>Caméra avant, facultatif</small><input type="file" accept="image/*" capture="user" onChange={(event) => setSelfie(event.target.files?.[0] || null)} /></label></div>{photo && <div className="dual-preview"><img src={URL.createObjectURL(photo)} alt="Aperçu de la photo" />{selfie && <img src={URL.createObjectURL(selfie)} alt="Aperçu du selfie" />}</div>}<label>Légende<textarea value={caption} onChange={(event) => setCaption(event.target.value)} placeholder="Comment s’est passée votre séance ?" maxLength={1000} /></label><ErrorMessage>{error}</ErrorMessage><button className="button primary wide" disabled={busy}>{busy ? 'Publication…' : 'Partager'}</button></form></Card></div>;
+}
+
+function captureVideoFrame(video) {
+  const canvas = document.createElement('canvas');
+  canvas.width = video.videoWidth || 1080;
+  canvas.height = video.videoHeight || 1440;
+  canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
+  return new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.9));
+}
+
+function CreateStoryScreen() {
+  const navigate = useNavigate();
+  const profile = useAuthStore((state) => state.profile);
+  const videoRef = useRef(null);
+  const streamRef = useRef(null);
+  const recorderRef = useRef(null);
+  const chunksRef = useRef([]);
+  const [facing, setFacing] = useState('environment');
+  const [backPhoto, setBackPhoto] = useState(null);
+  const [frontPhoto, setFrontPhoto] = useState(null);
+  const [video, setVideo] = useState(null);
+  const [recording, setRecording] = useState(false);
+  const [mode, setMode] = useState('PHOTO');
+  const [flash, setFlash] = useState(false);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [cameraAvailable, setCameraAvailable] = useState(Boolean(navigator.mediaDevices?.getUserMedia));
+
+  useEffect(() => {
+    let active = true;
+    const start = async () => {
+      if (!navigator.mediaDevices?.getUserMedia) {
+        setCameraAvailable(false);
+        return;
+      }
+      try {
+        streamRef.current?.getTracks().forEach((track) => track.stop());
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: { ideal: facing }, width: { ideal: 1080 }, height: { ideal: 1440 } },
+          audio: mode === 'VIDÉO',
+        });
+        if (!active) { stream.getTracks().forEach((track) => track.stop()); return; }
+        streamRef.current = stream;
+        if (videoRef.current) videoRef.current.srcObject = stream;
+        const track = stream.getVideoTracks()[0];
+        const capability = track?.getCapabilities?.();
+        if (capability?.torch) {
+          try { await track.applyConstraints({ advanced: [{ torch: flash }] }); } catch { /* torch is optional */ }
+        }
+        setCameraAvailable(true);
+        setError('');
+      } catch (cameraError) {
+        setCameraAvailable(false);
+        setError(`Caméra inaccessible. Autorisez-la dans Safari ou choisissez une image : ${blankError(cameraError)}`);
+      }
+    };
+    start();
+    return () => {
+      active = false;
+      streamRef.current?.getTracks().forEach((track) => track.stop());
+    };
+  }, [facing, flash, mode]);
+
+  const capture = async () => {
+    if (mode === 'VIDÉO') {
+      if (recording) {
+        recorderRef.current?.stop();
+        setRecording(false);
+      } else {
+        const stream = streamRef.current;
+        if (!stream || !window.MediaRecorder) { setError('L’enregistrement vidéo n’est pas pris en charge par ce navigateur.'); return; }
+        chunksRef.current = [];
+        const mimeType = ['video/mp4', 'video/webm;codecs=vp8', 'video/webm'].find((type) => MediaRecorder.isTypeSupported(type));
+        const recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
+        recorder.ondataavailable = (event) => { if (event.data.size) chunksRef.current.push(event.data); };
+        recorder.onstop = () => setVideo(new Blob(chunksRef.current, { type: recorder.mimeType || 'video/webm' }));
+        recorderRef.current = recorder;
+        recorder.start();
+        setRecording(true);
+      }
+      return;
+    }
+    const frame = await captureVideoFrame(videoRef.current);
+    if (!frame) { setError('Impossible de prendre la photo.'); return; }
+    if (facing === 'environment') {
+      setBackPhoto(frame);
+      setFrontPhoto(null);
+      setFacing('user');
+    } else {
+      setFrontPhoto(frame);
+    }
+  };
+
+  const publish = async () => {
+    if (!video && !backPhoto) { setError('Prenez une photo ou enregistrez une vidéo.'); return; }
+    setBusy(true);
+    setError('');
+    try {
+      const blob = video || backPhoto;
+      const ext = video ? (video.type.includes('mp4') ? 'mp4' : 'webm') : 'jpg';
+      const mediaUrl = await uploadMedia(blob, 'stories', profile.id, ext);
+      const selfieUrl = frontPhoto ? await uploadMedia(frontPhoto, 'stories', profile.id, 'jpg') : null;
+      const { error: insertError } = await supabase.from('stories').insert({
+        user_id: profile.id,
+        media_url: mediaUrl,
+        selfie_url: selfieUrl,
+        media_type: video ? 'video' : 'image',
+        expires_at: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
+      });
+      if (insertError) throw insertError;
+      navigate('/');
+    } catch (publishError) { setError(blankError(publishError)); }
+    finally { setBusy(false); }
+  };
+
+  return (
+    <div className="story-camera">
+      <header><button className="icon-button light" onClick={() => navigate(-1)}><X size={21} /></button><b>AXIA · Nouvelle story</b><button className="icon-button light" onClick={() => setFlash(!flash)} aria-label="Flash"><Zap size={19} fill={flash ? 'currentColor' : 'none'} /></button></header>
+      <div className="camera-preview">
+        {cameraAvailable && <video ref={videoRef} autoPlay muted playsInline />}
+        {!cameraAvailable && <label className="camera-fallback"><Camera size={35} /><span>Ouvrir l’appareil photo</span><input type="file" accept="image/*" capture="environment" onChange={(event) => event.target.files?.[0] && setBackPhoto(event.target.files[0])} /></label>}
+        {backPhoto && <img className="captured-main" src={URL.createObjectURL(backPhoto)} alt="Photo arrière" />}
+        {frontPhoto && <img className="captured-selfie" src={URL.createObjectURL(frontPhoto)} alt="Selfie" />}
+        {video && <video className="captured-main" src={URL.createObjectURL(video)} controls playsInline />}
+        {recording && <span className="recording-dot"><i /> REC</span>}
+      </div>
+      <div className="camera-controls">
+        <div className="camera-mode"><button className={mode === 'PHOTO' ? 'active' : ''} onClick={() => setMode('PHOTO')}>PHOTO</button><button className={mode === 'VIDÉO' ? 'active' : ''} onClick={() => setMode('VIDÉO')}>VIDÉO</button></div>
+        <div className="capture-row"><button className="icon-button light" onClick={() => { setBackPhoto(null); setFrontPhoto(null); setVideo(null); setFacing('environment'); }}><RefreshCw size={19} /></button><button className={`capture-button ${recording ? 'recording' : ''}`} onClick={capture} aria-label={recording ? 'Arrêter la vidéo' : 'Capturer'}><i /></button><button className="icon-button light" onClick={() => setFacing((current) => current === 'environment' ? 'user' : 'environment')} aria-label="Changer de caméra"><RefreshCw size={21} /></button></div>
+        {backPhoto && !frontPhoto && !video && <button className="button secondary wide camera-next" onClick={() => setFacing('user')}>Retourner la caméra puis prendre le selfie (facultatif)</button>}
+        {(backPhoto || video) && <button className="button primary wide camera-next" disabled={busy} onClick={publish}>{busy ? 'Publication…' : 'Partager la story'}</button>}
+        <ErrorMessage>{error}</ErrorMessage>
+      </div>
+    </div>
+  );
+}
+
+function StoryViewerScreen() {
+  const { userId } = useParams();
+  const navigate = useNavigate();
+  const [groups, setGroups] = useState([]);
+  const [groupIndex, setGroupIndex] = useState(0);
+  const [storyIndex, setStoryIndex] = useState(0);
+  const [loading, setLoading] = useState(true);
+  useEffect(() => {
+    let active = true;
+    const load = async () => {
+      const { data, error } = await supabase.from('stories').select('id,user_id,media_url,selfie_url,media_type,created_at,expires_at')
+        .gt('expires_at', new Date().toISOString()).order('created_at', { ascending: true }).limit(200);
+      if (error) throw error;
+      const ids = [...new Set((data || []).map((story) => story.user_id))];
+      const people = ids.length ? await supabase.from('profiles').select('id,display_name,username,avatar_url').in('id', ids) : { data: [], error: null };
+      if (people.error) throw people.error;
+      const byId = new Map((people.data || []).map((person) => [person.id, person]));
+      const grouped = new Map();
+      (data || []).forEach((story) => { const rows = grouped.get(story.user_id) || []; rows.push(story); grouped.set(story.user_id, rows); });
+      const result = [...grouped].map(([id, stories]) => ({ id, profile: byId.get(id), stories })).filter((group) => group.profile);
+      if (active) {
+        setGroups(result);
+        setGroupIndex(Math.max(0, result.findIndex((group) => group.id === userId)));
+        setLoading(false);
+      }
+    };
+    load().catch(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [userId]);
+  const currentGroup = groups[groupIndex];
+  const story = currentGroup?.stories[storyIndex];
+  const advance = useCallback((direction) => {
+    if (!currentGroup) return;
+    if (direction > 0 && storyIndex + 1 < currentGroup.stories.length) setStoryIndex((index) => index + 1);
+    else if (direction < 0 && storyIndex > 0) setStoryIndex((index) => index - 1);
+    else {
+      const next = groupIndex + direction;
+      if (next < 0) { setGroupIndex(groups.length - 1); setStoryIndex(0); }
+      else if (next >= groups.length) navigate('/');
+      else { setGroupIndex(next); setStoryIndex(0); }
+    }
+  }, [currentGroup, storyIndex, groupIndex, groups.length, navigate]);
+  useEffect(() => {
+    if (!story) return undefined;
+    const timer = setTimeout(() => advance(1), story.media_type === 'video' ? 10000 : 5000);
+    return () => clearTimeout(timer);
+  }, [story, advance]);
+  if (loading) return <div className="story-viewer">Chargement…</div>;
+  if (!story) return <div className="story-viewer"><p>Aucune story active.</p><button className="button secondary" onClick={() => navigate('/')}>Fermer</button></div>;
+  return <div className="story-viewer">
+    <div className="story-progress">{currentGroup.stories.map((item, index) => <span key={item.id}><i className={index < storyIndex ? 'done' : index === storyIndex ? 'current' : ''} /></span>)}</div>
+    <header className="story-owner"><Avatar src={currentGroup.profile.avatar_url} name={currentGroup.profile.display_name} size={35} /><b>{currentGroup.profile.display_name || currentGroup.profile.username}</b><small>{timeAgo(story.created_at)}</small><button className="icon-button light" onClick={() => navigate('/')}><X size={21} /></button></header>
+    {story.media_type === 'video' ? <video key={story.id} src={story.media_url} autoPlay playsInline className="story-media" /> : <img key={story.id} className="story-media" src={story.media_url} alt="Story" />}
+    {story.selfie_url && <img className="story-selfie" src={story.selfie_url} alt="Selfie de story" />}
+    <button className="story-tap left" aria-label="Story précédente" onClick={() => advance(-1)} /><button className="story-tap right" aria-label="Story suivante" onClick={() => advance(1)} />
+  </div>;
+}
+
+function LeaderboardScreen() {
+  const profile = useAuthStore((state) => state.profile);
+  const [rows, setRows] = useState([]);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    let active = true;
+    const load = async () => {
+      const { data: follows, error: followsError } = await supabase.from('follows').select('following_id').eq('follower_id', profile.id);
+      if (followsError) throw followsError;
+      const ids = [...new Set([profile.id, ...(follows || []).map((row) => row.following_id)])];
+      const monday = new Date();
+      monday.setHours(0, 0, 0, 0);
+      monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7));
+      const { data, error: queryError } = await supabase.from('leaderboard_cache')
+        .select('user_id,display_name,username,week,total_volume').in('user_id', ids)
+        .gte('week', monday.toISOString()).order('total_volume', { ascending: false }).limit(100);
+      if (queryError) throw queryError;
+      const latest = new Map();
+      for (const row of data || []) if (!latest.has(row.user_id)) latest.set(row.user_id, row);
+      if (active) setRows([...latest.values()].sort((a, b) => Number(b.total_volume) - Number(a.total_volume)));
+    };
+    load().catch((loadError) => setError(blankError(loadError)));
+    return () => { active = false; };
+  }, [profile.id]);
+  return <div className="page-stack"><PageTitle detail="Volume d’entraînement cette semaine">Classement</PageTitle>{error && <ErrorMessage>{error}</ErrorMessage>}{rows.length ? rows.map((row, index) => <Card className="leader-row" key={row.user_id}><b className="leader-rank">#{index + 1}</b><Avatar name={row.display_name} /><div className="leader-info"><b>{row.display_name || row.username}{row.user_id === profile.id ? ' (vous)' : ''}</b><small>@{row.username}</small></div><b className="accent-text">{Math.round(Number(row.total_volume)).toLocaleString('fr-CA')} lbs</b></Card>) : <Empty>Pas encore de données cette semaine.</Empty>}</div>;
+}
+
+function NotificationsScreen() {
+  const profile = useAuthStore((state) => state.profile);
+  const navigate = useNavigate();
+  const [items, setItems] = useState([]);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    let active = true;
+    const load = async () => {
+      const { data, error: queryError } = await supabase.from('notifications').select('*')
+        .eq('user_id', profile.id).order('created_at', { ascending: false }).limit(100);
+      if (queryError) throw queryError;
+      const actorIds = [...new Set((data || []).map((item) => item.actor_id).filter(Boolean))];
+      const result = actorIds.length ? await supabase.from('profiles').select('id,display_name,username,avatar_url').in('id', actorIds) : { data: [], error: null };
+      if (result.error) throw result.error;
+      const byId = new Map((result.data || []).map((person) => [person.id, person]));
+      if (active) {
+        setItems((data || []).map((item) => ({ ...item, actor: byId.get(item.actor_id) })));
+        const { error: updateError } = await supabase.from('notifications').update({ read: true }).eq('user_id', profile.id).eq('read', false);
+        if (updateError) setError(updateError.message);
+      }
+    };
+    load().catch((loadError) => setError(blankError(loadError)));
+    return () => { active = false; };
+  }, [profile.id]);
+  const open = (item) => {
+    if (item.post_id) navigate(`/comments/${item.post_id}`);
+    else if (item.actor_id) navigate(`/u/${item.actor_id}`);
+  };
+  return <div className="page-stack"><PageTitle>Notifications</PageTitle>{error && <ErrorMessage>{error}</ErrorMessage>}{items.length ? items.map((item) => <button className={`notification-row ${item.read ? 'read' : ''}`} key={item.id} onClick={() => open(item)}><Avatar src={item.actor?.avatar_url} name={item.actor?.display_name || item.actor?.username} /><span><b>{item.actor?.display_name || item.actor?.username || 'Axia'}</b><small>{item.content || item.type || 'Nouvelle activité'}</small><small>{timeAgo(item.created_at)}</small></span>{!item.read && <i className="unread-dot" />}</button>) : <Empty>Aucune notification pour le moment.</Empty>}</div>;
+}
+
+function IntegrationsScreen() {
+  const profile = useAuthStore((state) => state.profile);
+  const refreshProfile = useAuthStore((state) => state.refreshProfile);
+  const [discoverable, setDiscoverable] = useState(false);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [installPrompt, setInstallPrompt] = useState(null);
+  useEffect(() => {
+    supabase.rpc('get_my_contact_discoverable').then(({ data, error: queryError }) => {
+      if (queryError) setError(queryError.message); else setDiscoverable(Boolean(data));
+    });
+    const prompt = (event) => { event.preventDefault(); setInstallPrompt(event); };
+    window.addEventListener('beforeinstallprompt', prompt);
+    return () => window.removeEventListener('beforeinstallprompt', prompt);
+  }, []);
+  const setInvisible = async (value) => {
+    setBusy(true);
+    const { error: updateError } = await supabase.from('profiles').update({ gym_presence_visible: !value }).eq('id', profile.id);
+    if (updateError) setError(updateError.message);
+    else await refreshProfile();
+    setBusy(false);
+  };
+  const setContactDiscovery = async (value) => {
+    setBusy(true);
+    const { error: rpcError } = await supabase.rpc('set_my_contact_discoverable', { p_visible: value });
+    if (rpcError) setError(rpcError.message); else setDiscoverable(value);
+    setBusy(false);
+  };
+  const install = async () => {
+    if (!installPrompt) return;
+    await installPrompt.prompt();
+    setInstallPrompt(null);
+  };
+  return <div className="page-stack"><PageTitle>Réglages</PageTitle><Card className="setting-row"><div><b>Mode invisible dans les salles</b><p className="muted">Désactivez votre présence publique après un check-in.</p></div><button className={`switch ${profile.gym_presence_visible === false ? 'on' : ''}`} disabled={busy} onClick={() => setInvisible(profile.gym_presence_visible !== false)} aria-label="Basculer le mode invisible"><i /></button></Card><Card className="setting-row"><div><b>Me retrouver par e-mail</b><p className="muted">Permettre à vos contacts sélectionnés de vous trouver.</p></div><button className={`switch ${discoverable ? 'on' : ''}`} disabled={busy} onClick={() => setContactDiscovery(!discoverable)} aria-label="Autoriser la découverte par e-mail"><i /></button></Card><Link className="button secondary" to="/contacts"><Users size={16} /> Rechercher des contacts</Link><Card><h2>Installation</h2><p className="muted">Installez Axia pour un accès rapide et une expérience plein écran.</p>{installPrompt ? <button className="button primary" onClick={install}>Installer Axia</button> : <p className="muted">Sur iPhone : ouvrez Axia dans Safari, touchez Partager, puis « Sur l’écran d’accueil ».</p>}</Card><Card><h2>Confidentialité</h2><p className="muted"><Shield size={15} /> La présence en salle est manuelle, expire après 3 heures et ne révèle pas votre position GPS.</p></Card><ErrorMessage>{error}</ErrorMessage></div>;
+}
+
+function ContactsScreen() {
+  const profile = useAuthStore((state) => state.profile);
+  const [text, setText] = useState('');
+  const [matches, setMatches] = useState([]);
+  const [following, setFollowing] = useState(new Set());
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const emails = [...new Set(text.split(/[\s,;]+/).map((value) => value.trim().toLowerCase()).filter((value) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)))].slice(0, 250);
+  const findMembers = async (event) => {
+    event.preventDefault();
+    setBusy(true);
+    setError('');
+    try {
+      const { data, error: lookupError } = await supabase.rpc('find_contact_members', { p_emails: emails });
+      if (lookupError) throw lookupError;
+      setMatches(data || []);
+    } catch (lookupError) { setError(blankError(lookupError)); }
+    finally { setBusy(false); }
+  };
+  const follow = async (member) => {
+    const already = following.has(member.id);
+    const result = already
+      ? await supabase.from('follows').delete().eq('follower_id', profile.id).eq('following_id', member.id)
+      : await supabase.from('follows').insert({ follower_id: profile.id, following_id: member.id });
+    if (result.error) setError(result.error.message);
+    else setFollowing((current) => { const next = new Set(current); already ? next.delete(member.id) : next.add(member.id); return next; });
+  };
+  const invite = async () => {
+    try {
+      if (navigator.share) await navigator.share({ title: 'Axia', text: 'Rejoins-moi sur Axia pour suivre nos entraînements !', url: window.location.origin + import.meta.env.BASE_URL });
+      else await navigator.clipboard.writeText(window.location.origin + import.meta.env.BASE_URL);
+    } catch (shareError) { if (shareError.name !== 'AbortError') setError(blankError(shareError)); }
+  };
+  return <div className="page-stack narrow"><PageTitle detail="La recherche se fait par empreintes; les e-mails saisis ne sont pas conservés.">Retrouver des contacts</PageTitle><Card><form className="stack" onSubmit={findMembers}><label>Adresses e-mail<textarea value={text} onChange={(event) => setText(event.target.value)} placeholder="Ajoutez les adresses e-mail, séparées par une virgule ou un espace" /></label><small className="muted">{emails.length}/250 adresses reconnues. Les membres doivent autoriser la découverte par e-mail dans leurs réglages.</small><button className="button primary" disabled={busy || !emails.length}><Search size={16} /> {busy ? 'Recherche…' : `Rechercher (${emails.length})`}</button></form></Card>{matches.map((member) => <Card className="leader-row" key={member.id}><Avatar src={member.avatar_url} name={member.display_name || member.username} /><div className="leader-info"><b>{member.display_name || member.username}</b><small>@{member.username}</small></div><button className={`button ${following.has(member.id) ? 'secondary' : 'primary'}`} onClick={() => follow(member)}>{following.has(member.id) ? 'Ajouté ✓' : 'Ajouter'}</button><Link className="icon-button" to={`/u/${member.id}`} aria-label="Voir le profil"><ChevronRight size={17} /></Link></Card>)}{matches.length === 0 && emails.length > 0 && <p className="muted">Aucun membre découvert pour le moment.</p>}<button className="button secondary" onClick={invite}><UserPlus size={16} /> Inviter sur Axia</button><ErrorMessage>{error}</ErrorMessage></div>;
+}
+
+function ChallengesScreen() {
+  const profile = useAuthStore((state) => state.profile);
+  const [workouts, setWorkouts] = useState([]);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    const week = new Date();
+    week.setDate(week.getDate() - 7);
+    supabase.from('workouts').select('duration_min,created_at').eq('user_id', profile.id).gte('created_at', week.toISOString())
+      .then(({ data, error: queryError }) => { if (queryError) setError(queryError.message); else setWorkouts(data || []); });
+  }, [profile.id]);
+  const totalMinutes = workouts.reduce((sum, item) => sum + Number(item.duration_min || 0), 0);
+  const challenges = [
+    { title: '3 séances cette semaine', target: 3, current: workouts.length, icon: <Dumbbell /> },
+    { title: '180 minutes actives', target: 180, current: totalMinutes, icon: <Clock3 /> },
+  ];
+  return <div className="page-stack"><PageTitle detail="Tes objectifs des 7 derniers jours">Défis</PageTitle>{challenges.map((challenge) => <Card className="challenge-card" key={challenge.title}><div className="challenge-title">{challenge.icon}<b>{challenge.title}</b></div><div className="challenge-meter"><div style={{ width: `${Math.min(100, challenge.current / challenge.target * 100)}%` }} /></div><p className="muted">{Math.min(challenge.current, challenge.target)} / {challenge.target}{challenge.current >= challenge.target && <b className="success"> · Défi relevé !</b>}</p></Card>)}<ErrorMessage>{error}</ErrorMessage></div>;
+}
+
+export default App;
+
+function ConversationsScreen() {
+  const profile = useAuthStore((state) => state.profile);
+  const [threads, setThreads] = useState([]);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    let active = true;
+    const load = async () => {
+      const { data, error: queryError } = await supabase.from('messages').select('id,sender_id,recipient_id,body,image_url,created_at,read_at')
+        .or(`sender_id.eq.${profile.id},recipient_id.eq.${profile.id}`).order('created_at', { ascending: false }).limit(500);
+      if (queryError) throw queryError;
+      const latest = new Map();
+      for (const message of data || []) {
+        const userId = message.sender_id === profile.id ? message.recipient_id : message.sender_id;
+        const row = latest.get(userId) || { message, unread: 0 };
+        if (message.recipient_id === profile.id && !message.read_at) row.unread += 1;
+        latest.set(userId, row);
+      }
+      const ids = [...latest.keys()];
+      const people = ids.length ? await supabase.from('profiles').select('id,display_name,username,avatar_url').in('id', ids) : { data: [], error: null };
+      if (people.error) throw people.error;
+      const byId = new Map((people.data || []).map((person) => [person.id, person]));
+      if (active) setThreads(ids.map((id) => ({ person: byId.get(id) || { id, display_name: 'Membre' }, ...latest.get(id) })));
+    };
+    load().catch((loadError) => setError(blankError(loadError)));
+    return () => { active = false; };
+  }, [profile.id]);
+  return <div className="page-stack"><PageTitle>Messages</PageTitle>{error && <ErrorMessage>{error}</ErrorMessage>}{threads.length ? threads.map((thread) => <Link className="thread-row" key={thread.person.id} to={`/inbox/${thread.person.id}`}><Avatar src={thread.person.avatar_url} name={thread.person.display_name} /><span><b>{thread.person.display_name || thread.person.username}</b><small>{thread.message.body || (thread.message.image_url ? 'Photo' : 'Message')}</small></span>{thread.unread > 0 && <i className="unread-dot" />}</Link>) : <Empty>Aucune conversation. Ouvre un profil pour envoyer un message.</Empty>}</div>;
+}
+
+function ConversationThreadScreen() {
+  const { userId } = useParams();
+  const profile = useAuthStore((state) => state.profile);
+  const [person, setPerson] = useState(null);
+  const [messages, setMessages] = useState([]);
+  const [text, setText] = useState('');
+  const [photo, setPhoto] = useState(null);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const fileRef = useRef(null);
+  const load = useCallback(async () => {
+    const [personResult, messagesResult] = await Promise.all([
+      supabase.from('profiles').select('id,display_name,username,avatar_url').eq('id', userId).single(),
+      supabase.from('messages').select('id,sender_id,recipient_id,body,image_url,selfie_url,created_at,read_at')
+        .or(`and(sender_id.eq.${profile.id},recipient_id.eq.${userId}),and(sender_id.eq.${userId},recipient_id.eq.${profile.id})`)
+        .order('created_at', { ascending: true }).limit(200),
+    ]);
+    if (personResult.error || messagesResult.error) throw personResult.error || messagesResult.error;
+    setPerson(personResult.data);
+    setMessages(messagesResult.data || []);
+    const { error: readError } = await supabase.from('messages').update({ read_at: new Date().toISOString() })
+      .eq('sender_id', userId).eq('recipient_id', profile.id).is('read_at', null);
+    if (readError) throw readError;
+  }, [profile.id, userId]);
+  useEffect(() => {
+    load().catch((loadError) => setError(blankError(loadError)));
+    const timer = setInterval(() => load().catch((loadError) => setError(blankError(loadError))), 6000);
+    return () => clearInterval(timer);
+  }, [load]);
+  const send = async (event) => {
+    event.preventDefault();
+    if (!text.trim() && !photo) return;
+    setBusy(true);
+    try {
+      const imageUrl = photo ? await uploadMedia(photo, 'messages', profile.id, 'jpg') : null;
+      const { error: sendError } = await supabase.from('messages').insert({
+        sender_id: profile.id, recipient_id: userId, body: text.trim(), image_url: imageUrl,
+      });
+      if (sendError) throw sendError;
+      setText(''); setPhoto(null); await load();
+    } catch (sendError) { setError(blankError(sendError)); }
+    finally { setBusy(false); }
+  };
+  return <div className="page-stack"><PageTitle action={<Link className="button secondary" to="/inbox"><ArrowLeft size={16} /> Messages</Link>}>{person?.display_name || person?.username || 'Conversation'}</PageTitle><div className="message-list">{messages.map((message) => <div key={message.id} className={`message-bubble ${message.sender_id === profile.id ? 'own' : ''}`}>{message.image_url && <div className="message-image"><img src={message.image_url} alt="Photo envoyée" />{message.selfie_url && <img src={message.selfie_url} alt="Selfie" />}</div>}{message.body && <p>{message.body}</p>}<small>{new Date(message.created_at).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}</small></div>)}</div>{photo && <div className="file-selected"><img src={URL.createObjectURL(photo)} alt="Aperçu" /><button className="icon-button" onClick={() => setPhoto(null)}><X size={16} /></button></div>}<form className="comment-form" onSubmit={send}><input ref={fileRef} type="file" accept="image/*" capture="environment" hidden onChange={(event) => setPhoto(event.target.files?.[0] || null)} /><button type="button" className="icon-button" onClick={() => fileRef.current?.click()} aria-label="Photo"><Camera size={19} /></button><input value={text} onChange={(event) => setText(event.target.value)} placeholder="Écrire un message…" /><button className="button primary" disabled={busy || (!text.trim() && !photo)}><Send size={17} /></button></form><ErrorMessage>{error}</ErrorMessage></div>;
+}

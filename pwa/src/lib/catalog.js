@@ -1,0 +1,41 @@
+const items = [
+  ['Pectoraux', 'Développé couché barre'], ['Pectoraux', 'Développé couché haltères'],
+  ['Pectoraux', 'Développé incliné barre'], ['Pectoraux', 'Développé incliné haltères'],
+  ['Pectoraux', 'Développé décliné'], ['Pectoraux', 'Écarté couché haltères'],
+  ['Pectoraux', 'Écarté incliné haltères'], ['Pectoraux', 'Écarté à la poulie'],
+  ['Pectoraux', 'Pompes'], ['Pectoraux', 'Dips buste penché'], ['Dos', 'Tractions pronation'],
+  ['Dos', 'Tractions supination'], ['Dos', 'Tirage vertical poitrine'], ['Dos', 'Tirage horizontal assis'],
+  ['Dos', 'Rowing barre'], ['Dos', 'Rowing haltère un bras'], ['Dos', 'Rowing poitrine appuyée'],
+  ['Dos', 'Soulevé de terre'], ['Dos', 'Pull-over à la poulie'], ['Dos', 'Extensions lombaires'],
+  ['Épaules', 'Développé militaire'], ['Épaules', 'Développé épaules haltères'],
+  ['Épaules', 'Élévations latérales'], ['Épaules', 'Élévations latérales à la poulie'],
+  ['Épaules', 'Oiseau avec haltères'], ['Épaules', 'Face pull'], ['Épaules', 'Haussements d’épaules'],
+  ['Épaules', 'Élévations frontales'], ['Biceps', 'Curl barre'], ['Biceps', 'Curl barre EZ'],
+  ['Biceps', 'Curl haltères alterné'], ['Biceps', 'Curl incliné'], ['Biceps', 'Curl marteau'],
+  ['Biceps', 'Curl pupitre'], ['Biceps', 'Curl à la poulie'], ['Biceps', 'Curl concentration'],
+  ['Triceps', 'Extension triceps à la poulie'], ['Triceps', 'Extension corde au-dessus de la tête'],
+  ['Triceps', 'Barre au front'], ['Triceps', 'Extension haltère un bras'],
+  ['Triceps', 'Développé couché prise serrée'], ['Triceps', 'Dips triceps'],
+  ['Triceps', 'Kickback triceps'], ['Triceps', 'Extension triceps inversée'],
+  ['Jambes', 'Squat barre'], ['Jambes', 'Squat avant'], ['Jambes', 'Presse à cuisses'],
+  ['Jambes', 'Fentes marchées'], ['Jambes', 'Fentes bulgares'], ['Jambes', 'Soulevé de terre roumain'],
+  ['Jambes', 'Leg curl allongé'], ['Jambes', 'Leg curl assis'], ['Jambes', 'Leg extension'],
+  ['Jambes', 'Hack squat'], ['Jambes', 'Step-up'], ['Jambes', 'Good morning'],
+  ['Fessiers', 'Hip thrust'], ['Fessiers', 'Pont fessier'], ['Fessiers', 'Abduction de hanche'],
+  ['Fessiers', 'Extension de hanche à la poulie'], ['Fessiers', 'Soulevé de terre sumo'],
+  ['Fessiers', 'Kickback fessier'], ['Abdos', 'Crunch au sol'], ['Abdos', 'Crunch à la poulie'],
+  ['Abdos', 'Relevés de jambes suspendu'], ['Abdos', 'Relevés de genoux'], ['Abdos', 'Planche'],
+  ['Abdos', 'Planche latérale'], ['Abdos', 'Roue abdominale'], ['Abdos', 'Russian twists'],
+  ['Mollets', 'Extensions mollets debout'], ['Mollets', 'Extensions mollets assis'],
+  ['Mollets', 'Extensions mollets à la presse'], ['Mollets', 'Extensions mollets unilatérales'],
+  ['Cardio', 'Course sur tapis'], ['Cardio', 'Vélo stationnaire'], ['Cardio', 'Rameur'],
+  ['Cardio', 'Marche inclinée'], ['Cardio', 'Corde à sauter'], ['Cardio', 'Burpees'],
+];
+
+export const exerciseCatalog = items.map(([muscle_group, name], index) => ({
+  id: `axia-${index + 1}`,
+  name,
+  muscle_group,
+}));
+
+export const muscleGroups = ['Tout', ...new Set(exerciseCatalog.map((exercise) => exercise.muscle_group))];

@@ -1,0 +1,25 @@
+name: Keep Supabase active
+
+on:
+  schedule:
+    - cron: '0 9 */5 * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping Supabase REST API
+        env:
+          SUPABASE_URL: https://wfswsrpwblisekfyxpnu.supabase.co
+          SUPABASE_PUBLISHABLE_KEY: sb_publishable_4mQBNNzEUsUAghkxX7s_qw_IOukv9nN
+        run: |
+          curl --fail --silent --show-error \
+            --output /dev/null \
+            --write-out 'Supabase REST returned HTTP %{http_code}\n' \
+            "${SUPABASE_URL}/rest/v1/profiles?select=id&limit=1" \
+            --header "apikey: ${SUPABASE_PUBLISHABLE_KEY}" \
+            --header "Authorization: Bearer ${SUPABASE_PUBLISHABLE_KEY}"
