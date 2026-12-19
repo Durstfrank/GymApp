@@ -8,6 +8,7 @@ import {
 } from 'lucide-react';
 import { supabase } from './lib/supabase';
 import { useAuthStore } from './lib/authStore';
+import { asUuidOrNull } from './lib/ids';
 import { estimatedOneRm, suggestedWeight } from './lib/strength';
 import { isStoredMedia, MEDIA_URL_REFRESH_MS, resolveMediaUrl, uploadMedia } from './lib/media';
 import { exerciseCatalog, muscleGroups } from './lib/catalog';
@@ -574,7 +575,7 @@ function TrainScreen() {
     const byName = new Map(exercises.map((exercise) => [exercise.name.toLowerCase(), exercise]));
     const selected = workout.exercises.map((exercise) => {
       const match = byName.get(exercise.name.toLowerCase());
-      return { ...(match || {}), ...exercise, id: match?.id || null, muscle_group: match?.muscle_group || '' };
+      return { ...(match || {}), ...exercise, id: asUuidOrNull(match?.id), muscle_group: match?.muscle_group || '' };
     });
     navigate('/workout', {
       state: {
@@ -647,7 +648,7 @@ function WorkoutSessionScreen() {
     if (!exercises.some((item) => item.name === exercise.name)) {
       setExercises((current) => [...current, {
         ...createWorkoutExercise(exercise),
-        id: String(exercise.id).startsWith('axia-') ? null : exercise.id,
+        id: asUuidOrNull(exercise.id),
       }]);
     }
     setShowLibrary(false);
@@ -658,6 +659,11 @@ function WorkoutSessionScreen() {
     })));
   };
   const save = async () => {
+    const userId = asUuidOrNull(profile?.id);
+    if (!userId) {
+      setError('Le profil connecté ne possède pas un identifiant valide.');
+      return;
+    }
     const resolved = exercises.flatMap((exercise) => exercise.sets.map((set) => {
       const weight = Number(set.weight) || suggestedWeight(exercise.name, profile, Number(set.reps) || 8);
       return { exercise, set, weight };
@@ -668,15 +674,16 @@ function WorkoutSessionScreen() {
     let workoutId;
     try {
       const { data: workout, error: workoutError } = await supabase.from('workouts').insert({
-        user_id: profile.id,
+        user_id: userId,
         title,
         duration_min: Math.max(1, Math.round(seconds / 60)),
       }).select('id').single();
       if (workoutError) throw workoutError;
-      workoutId = workout.id;
+      workoutId = asUuidOrNull(workout?.id);
+      if (!workoutId) throw new Error('Supabase a renvoyé un identifiant de séance invalide.');
       const { error: setsError } = await supabase.from('workout_sets').insert(resolved.map(({ exercise, set, weight }) => ({
         workout_id: workoutId,
-        exercise_id: exercise.id || null,
+        exercise_id: asUuidOrNull(exercise.id),
         exercise_name: exercise.name,
         set_number: set.set_number,
         weight_kg: Number((weight / 2.2046226218).toFixed(2)),
@@ -793,6 +800,8 @@ function YouScreen() {
   const signOut = useAuthStore((state) => state.signOut);
   const avatarInput = useRef(null);
   const [workouts, setWorkouts] = useState([]);
+  const [profilePhotos, setProfilePhotos] = useState([]);
+  const [selectedPhoto, setSelectedPhoto] = useState(null);
   const [volume, setVolume] = useState(0);
   const [followers, setFollowers] = useState(0);
   const [following, setFollowing] = useState(0);
@@ -802,12 +811,14 @@ function YouScreen() {
   useEffect(() => {
     let active = true;
     const load = async () => {
-      const [workoutResult, followersResult, followingResult] = await Promise.all([
+      const [workoutResult, followersResult, followingResult, postResult] = await Promise.all([
         supabase.from('workouts').select('*').eq('user_id', profile.id).order('created_at', { ascending: false }).limit(200),
         supabase.from('follows').select('*', { count: 'exact', head: true }).eq('following_id', profile.id),
         supabase.from('follows').select('*', { count: 'exact', head: true }).eq('follower_id', profile.id),
+        supabase.from('posts').select('id,photo_url,selfie_url,caption,created_at')
+          .eq('user_id', profile.id).order('created_at', { ascending: false }).limit(100),
       ]);
-      const queryError = workoutResult.error || followersResult.error || followingResult.error;
+      const queryError = workoutResult.error || followersResult.error || followingResult.error || postResult.error;
       if (queryError) throw queryError;
       const workoutIds = (workoutResult.data || []).map((workout) => workout.id);
       if (workoutIds.length) {
@@ -818,6 +829,7 @@ function YouScreen() {
       } else if (active) setVolume(0);
       if (active) {
         setWorkouts(workoutResult.data || []);
+        setProfilePhotos((postResult.data || []).filter((post) => post.photo_url));
         setFollowers(followersResult.count || 0);
         setFollowing(followingResult.count || 0);
       }
@@ -886,6 +898,18 @@ function YouScreen() {
       {edit && <Card className="stack"><label>Nom affiché<input value={editName} onChange={(event) => setEditName(event.target.value)} /></label><label>Bio<textarea value={editBio} onChange={(event) => setEditBio(event.target.value)} maxLength={160} /></label><button className="button primary" disabled={busy} onClick={saveProfile}>{busy ? 'Enregistrement…' : 'Enregistrer'}</button></Card>}
       <div className="stat-grid"><Stat label="Séances" value={workouts.length} icon={<Dumbbell />} /><Stat label="Temps" value={`${Math.floor(totalMinutes / 60)} h`} icon={<Clock3 />} /><Stat label="Volume" value={`${volume.toLocaleString('fr-CA')} lbs`} icon={<BarChart3 />} /><Stat label="Streak" value={`${streak} j`} icon={<Flame />} /></div>
       <Card><div className="section-heading"><div><h2>Progression de force</h2><p className="muted">Estimation 1RM par semaine · lbs</p></div></div><StrengthChart points={points} /><ErrorMessage>{chartError}</ErrorMessage></Card>
+      <Card className="profile-media-section">
+        <h2>Mes photos</h2>
+        {profilePhotos.length
+          ? <div className="photo-grid profile-photo-grid">{profilePhotos.map((post) => (
+            <button type="button" className="profile-photo-tile" key={post.id} onClick={() => setSelectedPhoto(post)} aria-label="Agrandir la photo publiée">
+              <MediaImage src={post.photo_url} alt="Photo publiée" />
+              {post.selfie_url && <MediaImage className="profile-photo-selfie" src={post.selfie_url} alt="Selfie publié" />}
+            </button>
+          ))}</div>
+          : <p className="muted">Aucune photo publiée pour l’instant.</p>}
+      </Card>
+      <Card className="profile-media-section"><h2>Mes vidéos</h2><p className="muted">Aucune vidéo pour l’instant.</p></Card>
       <Card><h2>Badges</h2><div className="badge-grid">{[
         ['Premier streak', streak > 0, <Flame key="streak" />], ['10 séances', workouts.length >= 10, <Trophy key="workouts" />],
         ['Force', volume >= 10000, <Dumbbell key="strength" />], ['Social', followers >= 10, <Users key="social" />],
@@ -894,6 +918,14 @@ function YouScreen() {
       {workouts.slice(0, 12).map((workout) => <Card className="workout-history" key={workout.id}><span className="exercise-icon"><Dumbbell size={18} /></span><div><b>{workout.title}</b><small>{workout.duration_min || 0} min · {new Date(workout.created_at).toLocaleDateString('fr-FR')}</small></div></Card>)}
       <ErrorMessage>{error}</ErrorMessage>
       <button className="button secondary" onClick={() => signOut().catch((signOutError) => setError(blankError(signOutError)))}><LogOut size={16} /> Se déconnecter</button>
+      {selectedPhoto && <div className="modal-backdrop profile-photo-modal" onClick={() => setSelectedPhoto(null)}>
+        <div className="profile-photo-dialog" role="dialog" aria-modal="true" aria-label="Photo publiée" onClick={(event) => event.stopPropagation()}>
+          <button type="button" className="icon-button profile-photo-close" aria-label="Fermer la photo" onClick={() => setSelectedPhoto(null)}><X size={20} /></button>
+          <MediaImage className="profile-photo-full" src={selectedPhoto.photo_url} alt="Photo publiée agrandie" />
+          {selectedPhoto.selfie_url && <MediaImage className="profile-photo-full-selfie" src={selectedPhoto.selfie_url} alt="Selfie publié" />}
+          {selectedPhoto.caption && <p>{selectedPhoto.caption}</p>}
+        </div>
+      </div>}
     </div>
   );
 }
@@ -1106,19 +1138,59 @@ function CommentsScreen() {
 function CreatePostScreen() {
   const navigate = useNavigate();
   const profile = useAuthStore((state) => state.profile);
+  const photoPreviewRef = useRef('');
+  const selfiePreviewRef = useRef('');
   const [photo, setPhoto] = useState(null);
   const [selfie, setSelfie] = useState(null);
+  const [photoPreview, setPhotoPreview] = useState('');
+  const [selfiePreview, setSelfiePreview] = useState('');
   const [caption, setCaption] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  useEffect(() => () => {
+    if (photoPreviewRef.current) URL.revokeObjectURL(photoPreviewRef.current);
+    if (selfiePreviewRef.current) URL.revokeObjectURL(selfiePreviewRef.current);
+  }, []);
+  const selectImage = (event, previewRef, setFile, setPreview) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      setError('Choisissez un fichier image valide.');
+      return;
+    }
+    try {
+      if (previewRef.current) URL.revokeObjectURL(previewRef.current);
+      previewRef.current = URL.createObjectURL(file);
+      setFile(file);
+      setPreview(previewRef.current);
+      setError('');
+    } catch (previewError) {
+      setError(blankError(previewError));
+    }
+  };
+  const removeImage = (previewRef, setFile, setPreview) => {
+    if (previewRef.current) URL.revokeObjectURL(previewRef.current);
+    previewRef.current = '';
+    setFile(null);
+    setPreview('');
+  };
+  const removePhoto = () => {
+    removeImage(photoPreviewRef, setPhoto, setPhotoPreview);
+    removeImage(selfiePreviewRef, setSelfie, setSelfiePreview);
+  };
   const publish = async (event) => {
     event.preventDefault();
-    if (!photo) { setError('Choisissez une photo pour publier votre entraînement.'); return; }
+    if (!photo && !caption.trim()) {
+      setError('Ajoutez une photo ou une légende pour publier.');
+      return;
+    }
     setBusy(true);
     setError('');
     try {
-      const photoUrl = await uploadMedia(photo, 'posts', profile.id, photo.type.includes('png') ? 'png' : 'jpg');
-      const selfieUrl = selfie ? await uploadMedia(selfie, 'selfies', profile.id, selfie.type.includes('png') ? 'png' : 'jpg') : null;
+      const extensionFor = (file) => file.type === 'image/png' ? 'png' : file.type === 'image/webp' ? 'webp' : 'jpg';
+      const photoUrl = photo ? await uploadMedia(photo, 'posts', profile.id, extensionFor(photo)) : null;
+      const selfieUrl = photo && selfie ? await uploadMedia(selfie, 'selfies', profile.id, extensionFor(selfie)) : null;
       const { error: insertError } = await supabase.from('posts').insert({
         user_id: profile.id,
         caption: caption.trim() || null,
@@ -1131,7 +1203,40 @@ function CreatePostScreen() {
     } catch (publishError) { setError(blankError(publishError)); }
     finally { setBusy(false); }
   };
-  return <div className="page-stack narrow"><PageTitle>Nouvelle publication</PageTitle><Card><form className="stack" onSubmit={publish}><div className="capture-pickers"><label className="file-picker"><Camera size={22} /><b>Photo entraînement</b><small>Caméra arrière</small><input type="file" accept="image/*" capture="environment" onChange={(event) => setPhoto(event.target.files?.[0] || null)} /></label><label className="file-picker"><ImagePlus size={22} /><b>Selfie</b><small>Caméra avant, facultatif</small><input type="file" accept="image/*" capture="user" onChange={(event) => setSelfie(event.target.files?.[0] || null)} /></label></div>{photo && <div className="dual-preview"><img src={URL.createObjectURL(photo)} alt="Aperçu de la photo" />{selfie && <img src={URL.createObjectURL(selfie)} alt="Aperçu du selfie" />}</div>}<label>Légende<textarea value={caption} onChange={(event) => setCaption(event.target.value)} placeholder="Comment s’est passée votre séance ?" maxLength={1000} /></label><ErrorMessage>{error}</ErrorMessage><button className="button primary wide" disabled={busy}>{busy ? 'Publication…' : 'Partager'}</button></form></Card></div>;
+  return (
+    <div className="page-stack narrow">
+      <PageTitle>Nouvelle publication</PageTitle>
+      <Card><form className="stack" onSubmit={publish}>
+        <div className="capture-pickers">
+          <div className="file-picker-card">
+            <label className="file-picker" htmlFor="post-photo">
+              {photoPreview ? <img className="file-picker-preview" src={photoPreview} alt="Aperçu de la photo d’entraînement" /> : <Camera size={22} />}
+              <b>Photo entraînement</b><small>{photo ? 'Photo prête' : 'Caméra arrière'}</small>
+            </label>
+            <input id="post-photo" className="file-picker-input" type="file" accept="image/*" capture="environment" onChange={(event) => selectImage(event, photoPreviewRef, setPhoto, setPhotoPreview)} />
+            <div className="file-picker-actions">
+              <label className="button secondary" htmlFor="post-photo">{photo ? 'Refaire' : 'Choisir'}</label>
+              {photo && <button type="button" className="link-button" onClick={removePhoto}>Supprimer</button>}
+            </div>
+          </div>
+          <div className="file-picker-card">
+            <label className="file-picker" htmlFor="post-selfie">
+              {selfiePreview ? <img className="file-picker-preview" src={selfiePreview} alt="Aperçu du selfie" /> : <ImagePlus size={22} />}
+              <b>Selfie</b><small>{selfie ? 'Selfie prêt' : 'Caméra avant, facultatif'}</small>
+            </label>
+            <input id="post-selfie" className="file-picker-input" type="file" accept="image/*" capture="user" onChange={(event) => selectImage(event, selfiePreviewRef, setSelfie, setSelfiePreview)} />
+            <div className="file-picker-actions">
+              <label className="button secondary" htmlFor="post-selfie">{selfie ? 'Refaire' : 'Choisir'}</label>
+              {selfie && <button type="button" className="link-button" onClick={() => removeImage(selfiePreviewRef, setSelfie, setSelfiePreview)}>Supprimer</button>}
+            </div>
+          </div>
+        </div>
+        <label>Légende<textarea value={caption} onChange={(event) => setCaption(event.target.value)} placeholder="Comment s’est passée votre séance ?" maxLength={1000} /></label>
+        <ErrorMessage>{error}</ErrorMessage>
+        <button className="button primary wide" disabled={busy || (!photo && !caption.trim())}>{busy ? 'Publication…' : 'Partager'}</button>
+      </form></Card>
+    </div>
+  );
 }
 
 function captureVideoFrame(video) {
