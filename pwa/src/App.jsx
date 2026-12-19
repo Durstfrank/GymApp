@@ -14,6 +14,9 @@ import { useAuthStore } from './lib/authStore';
 import { asUuidOrNull } from './lib/ids';
 import { estimatedOneRm, suggestedWeight } from './lib/strength';
 import { isStoredMedia, MEDIA_URL_REFRESH_MS, resolveMediaUrl, uploadMedia } from './lib/media';
+import { PostSocialProvider, usePostSocial } from './lib/postSocial';
+import { MentionInput, SocialText } from './lib/SocialText';
+import { reactions, workoutStreak } from './lib/social';
 import { exerciseCatalog, muscleGroups } from './lib/catalog';
 import { programs } from './data/programs';
 
@@ -198,7 +201,7 @@ function App() {
   if (!session) return <LoginScreen />;
   if (!profile) return <SplashScreen />;
   return (
-    <div className="app-shell">
+    <PostSocialProvider key={profile.id} userId={profile.id}><div className="app-shell">
       <Routes>
         <Route element={<Layout />}>
           <Route index element={<FeedScreen />} />
@@ -206,6 +209,8 @@ function App() {
           <Route path="workout" element={<WorkoutSessionScreen />} />
           <Route path="me" element={<YouScreen />} />
           <Route path="u/:id" element={<PublicProfileScreen />} />
+          <Route path="member/:username" element={<MentionProfileScreen />} />
+          <Route path="tag/:tag" element={<TagScreen />} />
           <Route path="post/:postId" element={<PostScreen />} />
           <Route path="comments/:postId" element={<CommentsScreen />} />
           <Route path="create-post" element={<CreatePostScreen />} />
@@ -222,7 +227,7 @@ function App() {
           <Route path="*" element={<Navigate to="/" replace />} />
         </Route>
       </Routes>
-    </div>
+    </div></PostSocialProvider>
   );
 }
 
@@ -560,7 +565,6 @@ function FeedScreen() {
   const location = useLocation();
   const searchRef = useRef(null);
   const [posts, setPosts] = useState([]);
-  const [likes, setLikes] = useState(new Set());
   const [query, setQuery] = useState('');
   const [results, setResults] = useState([]);
   const [error, setError] = useState('');
@@ -617,21 +621,11 @@ function FeedScreen() {
     const refresh = (event) => {
       setLoading(true);
       setError('');
-      event.detail.tasks.push(load().then(async (items) => {
-        setPosts(items);
-        const { data, error: likeError } = await supabase.from('likes').select('post_id').eq('user_id', profile.id);
-        if (likeError) throw likeError;
-        setLikes(new Set((data || []).map((row) => row.post_id)));
-      }).finally(() => setLoading(false)));
+      event.detail.tasks.push(load().then(setPosts).finally(() => setLoading(false)));
     };
     window.addEventListener('axia:pull-refresh', refresh);
     return () => window.removeEventListener('axia:pull-refresh', refresh);
-  }, [load, profile.id]);
-  useEffect(() => {
-    if (!profile?.id) return;
-    supabase.from('likes').select('post_id').eq('user_id', profile.id)
-      .then(({ data, error: likeError }) => { if (!likeError) setLikes(new Set((data || []).map((row) => row.post_id))); });
-  }, [profile?.id]);
+  }, [load]);
   useEffect(() => {
     let active = true;
     const timer = setTimeout(async () => {
@@ -646,31 +640,6 @@ function FeedScreen() {
     return () => { active = false; clearTimeout(timer); };
   }, [query, profile?.id]);
 
-  const toggleLike = async (post) => {
-    const wasLiked = likes.has(post.id);
-    setLikes((current) => {
-      const next = new Set(current);
-      if (wasLiked) next.delete(post.id);
-      else next.add(post.id);
-      return next;
-    });
-    setPosts((current) => current.map((item) => item.id === post.id
-      ? { ...item, likes_count: Math.max(0, Number(item.likes_count || 0) + (wasLiked ? -1 : 1)) } : item));
-    const result = wasLiked
-      ? await supabase.from('likes').delete().eq('user_id', profile.id).eq('post_id', post.id)
-      : await supabase.from('likes').insert({ user_id: profile.id, post_id: post.id });
-    if (result.error) {
-      setError(result.error.message);
-      setLikes((current) => {
-        const next = new Set(current);
-        if (wasLiked) next.add(post.id);
-        else next.delete(post.id);
-        return next;
-      });
-      setPosts((current) => current.map((item) => item.id === post.id
-        ? { ...item, likes_count: Math.max(0, Number(item.likes_count || 0) + (wasLiked ? 1 : -1)) } : item));
-    }
-  };
   const deletePost = async (post) => {
     const { data: deletedPost, error: deleteError } = await supabase.from('posts')
       .delete().eq('id', post.id).eq('user_id', profile.id).select('id').maybeSingle();
@@ -687,7 +656,7 @@ function FeedScreen() {
         {results.length > 0 && <Card className="search-results">{results.map((person) => <Link key={person.id} to={`/u/${person.id}`}><Avatar src={person.avatar_url} name={person.display_name} size={34} /><span><b>{person.display_name || person.username}</b><small>@{person.username}</small></span><ChevronRight size={17} /></Link>)}</Card>}
         {error && <ErrorMessage>{error}</ErrorMessage>}
         {loading ? <LoadingSkeleton /> : posts.length ? posts.map((post) => (
-          <PostCard key={post.id} post={post} liked={likes.has(post.id)} onLike={() => toggleLike(post)} currentUserId={profile.id} onDelete={deletePost} />
+          <PostCard key={post.id} post={post} currentUserId={profile.id} onDelete={deletePost} />
         )) : <Empty>Aucune publication pour le moment.</Empty>}
       </section>
       <aside className="feed-side">
@@ -698,16 +667,18 @@ function FeedScreen() {
   );
 }
 
-function PostCard({ post, liked, onLike, showActions = true, currentUserId, onDelete }) {
+function PostCard({ post, showActions = true, currentUserId, onDelete }) {
   const [error, setError] = useState('');
   const [heartAnimation, setHeartAnimation] = useState(0);
+  const [reactionMenu, setReactionMenu] = useState(false);
+  const { entry, react, retry } = usePostSocial(post.id);
   const lastTap = useRef(0);
   const lastDoubleTap = useRef(0);
   const likePhoto = () => {
-    if (!showActions || Date.now() - lastDoubleTap.current < 400) return;
+    if (!showActions || !entry?.loaded || entry.loading || entry.reacting || Date.now() - lastDoubleTap.current < 400) return;
     lastDoubleTap.current = Date.now();
     setHeartAnimation((value) => value + 1);
-    if (!liked) onLike();
+    if (entry.reaction !== '❤️') react(post.id, '❤️');
   };
   const share = async () => {
     try {
@@ -733,14 +704,24 @@ function PostCard({ post, liked, onLike, showActions = true, currentUserId, onDe
         {post.photo_url && post.selfie_url && <MediaImage className="post-selfie" src={post.selfie_url} alt="Selfie de séance" />}
         {heartAnimation > 0 && <Heart key={heartAnimation} className="post-like-animation" fill="white" size={76} />}
       </div>}
-      {post.caption && <p className="post-caption"><b>{post.username}</b> {post.caption}</p>}
+      {post.caption && <p className="post-caption"><b>{post.username}</b> <SocialText text={post.caption} /></p>}
       {post.music_title && <p className="post-meta">♫ {post.music_title}{post.music_artist ? ` — ${post.music_artist}` : ''}</p>}
       {showActions && <>
         <footer className="post-actions">
-          <button onClick={onLike} aria-label={liked ? 'Ne plus aimer' : 'Aimer'}><Heart size={20} fill={liked ? 'currentColor' : 'none'} className={liked ? 'liked' : ''} /><span>{post.likes_count || 0}</span></button>
+          <div className="reaction-control">
+            <button type="button" aria-label="Choisir une réaction" aria-expanded={reactionMenu} disabled={!entry?.loaded || entry.loading || entry.reacting} onClick={() => setReactionMenu((open) => !open)}>
+              {entry?.reaction && entry.reaction !== '❤️' ? <span className="reaction-current">{entry.reaction}</span> : <Heart size={20} fill={entry?.reaction ? 'currentColor' : 'none'} className={entry?.reaction ? 'liked' : ''} />}
+              <span>{entry ? Object.values(entry.counts).reduce((sum, count) => sum + count, 0) : post.likes_count || 0}</span>
+            </button>
+            {reactionMenu && <div className="reaction-menu" role="group" aria-label="Réactions">
+              {reactions.map((reaction) => <button key={reaction} type="button" aria-label={`${entry?.reaction === reaction ? 'Retirer' : 'Choisir'} ${reaction}`} aria-pressed={entry?.reaction === reaction} disabled={entry?.reacting} onClick={() => { react(post.id, entry.reaction === reaction ? null : reaction); setReactionMenu(false); }}>{reaction}</button>)}
+            </div>}
+          </div>
           <Link to={`/comments/${post.id}`}><MessageCircle size={20} /><span>{post.comments_count || 0}</span></Link>
           <button onClick={share} aria-label="Partager"><Share2 size={19} /></button>
         </footer>
+        {entry?.loaded && reactions.some((reaction) => entry.counts[reaction] > 0) && <div className="reaction-summary">{reactions.filter((reaction) => entry.counts[reaction] > 0).map((reaction) => <span key={reaction}>{reaction} {entry.counts[reaction]}</span>)}</div>}
+        {entry?.error && <div className="post-social-error"><ErrorMessage>{entry.error}</ErrorMessage>{!entry.loaded && <button className="link-button" onClick={() => retry(post.id)}>Réessayer</button>}</div>}
         <ErrorMessage>{error}</ErrorMessage>
       </>}
     </Card>
@@ -752,6 +733,7 @@ function PostOptions({ post, currentUserId, onDelete }) {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
+  const { entry, toggleSaved, retry } = usePostSocial(post.id);
   const canDelete = post.user_id === currentUserId && Boolean(onDelete);
   const copyLink = async () => {
     try {
@@ -797,10 +779,13 @@ function PostOptions({ post, currentUserId, onDelete }) {
         <MoreHorizontal size={20} />
       </button>
       {open && <div className="post-menu" role="menu">
+        <button type="button" role="menuitem" disabled={!entry?.loaded || entry.loading || entry.saving} onClick={() => toggleSaved(post.id)}>{entry?.saving ? 'Enregistrement…' : entry?.saved ? 'Retirer des enregistrements' : 'Enregistrer'}</button>
         <button type="button" role="menuitem" disabled={busy} onClick={copyLink}>Copier le lien</button>
         <button type="button" role="menuitem" disabled={busy} onClick={share}>Partager</button>
         {canDelete && <button type="button" role="menuitem" className="destructive-action" disabled={busy} onClick={deletePost}><Trash2 size={15} /> Supprimer</button>}
         <ErrorMessage>{error}</ErrorMessage>
+        {entry?.error && <ErrorMessage>{entry.error}</ErrorMessage>}
+        {entry?.error && !entry.loaded && <button type="button" role="menuitem" onClick={() => retry(post.id)}>Réessayer</button>}
       </div>}
       {notice && <span className="copy-notice" role="status">{notice}</span>}
     </div>
@@ -826,7 +811,130 @@ function PostScreen() {
     loadPost().catch((loadError) => { if (active) setError(blankError(loadError)); }).finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, [postId]);
-  return <div className="page-stack"><PageTitle>Publication</PageTitle>{loading ? <Card>Chargement…</Card> : post ? <PostCard post={post} showActions={false} currentUserId={profile.id} /> : <ErrorMessage>{error}</ErrorMessage>}</div>;
+  return <div className="page-stack"><PageTitle>Publication</PageTitle>{loading ? <Card>Chargement…</Card> : post ? <PostCard post={post} currentUserId={profile.id} /> : <ErrorMessage>{error}</ErrorMessage>}</div>;
+}
+
+function MentionProfileScreen() {
+  const { username } = useParams();
+  const [result, setResult] = useState({ username: null, id: null, error: '' });
+  useEffect(() => {
+    let active = true;
+    const load = async () => {
+      let response = await supabase.from('profiles').select('id').eq('username', username).maybeSingle();
+      if (!response.error && !response.data && username !== username.toLowerCase()) {
+        response = await supabase.from('profiles').select('id').eq('username', username.toLowerCase()).maybeSingle();
+      }
+      if (response.error) throw response.error;
+      if (!response.data) throw new Error('Ce profil est introuvable.');
+      if (active) setResult({ username, id: response.data.id, error: '' });
+    };
+    load().catch((error) => { if (active) setResult({ username, id: null, error: blankError(error) }); });
+    return () => { active = false; };
+  }, [username]);
+  if (result.username !== username) return <LoadingSkeleton />;
+  return result.id ? <Navigate to={`/u/${result.id}`} replace /> : <ErrorMessage>{result.error}</ErrorMessage>;
+}
+
+async function addPostAuthors(posts) {
+  const ids = [...new Set(posts.map((post) => post.user_id))];
+  if (!ids.length) return posts;
+  const { data, error } = await supabase.from('profiles').select('id,display_name,username,avatar_url').in('id', ids);
+  if (error) throw error;
+  const authors = new Map((data || []).map((person) => [person.id, person]));
+  return posts.map((post) => {
+    const author = authors.get(post.user_id);
+    return { ...post, display_name: author?.display_name, username: author?.username, avatar_url: author?.avatar_url };
+  });
+}
+
+const socialPageSize = 40;
+async function fetchTagPosts(tag, offset) {
+  if (!/^[\p{L}\p{N}_]+$/u.test(tag)) throw new Error('Ce hashtag est invalide.');
+  const pattern = `(^|[^[:alnum:]_.@#-])#${tag}([^[:alnum:]_]|$)`;
+  const { data, error } = await supabase.from('posts').select('*')
+    .filter('caption', 'imatch', pattern).order('created_at', { ascending: false }).order('id', { ascending: false })
+    .range(offset, offset + socialPageSize - 1);
+  if (error) throw error;
+  return addPostAuthors(data || []);
+}
+
+function TagScreen() {
+  const { tag } = useParams();
+  const profile = useAuthStore((state) => state.profile);
+  const [posts, setPosts] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [hasMore, setHasMore] = useState(false);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    let active = true;
+    setPosts([]); setLoading(true); setError('');
+    fetchTagPosts(tag, 0).then((items) => {
+      if (active) { setPosts(items); setHasMore(items.length === socialPageSize); }
+    }).catch((loadError) => { if (active) setError(blankError(loadError)); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [tag]);
+  const loadMore = async () => {
+    setLoading(true); setError('');
+    try {
+      const items = await fetchTagPosts(tag, posts.length);
+      setPosts((current) => [...current, ...items]);
+      setHasMore(items.length === socialPageSize);
+    } catch (loadError) { setError(blankError(loadError)); }
+    finally { setLoading(false); }
+  };
+  return <div className="page-stack"><PageTitle>#{tag}</PageTitle><ErrorMessage>{error}</ErrorMessage>
+    {posts.map((post) => <PostCard key={post.id} post={post} currentUserId={profile.id} />)}
+    {loading ? <LoadingSkeleton /> : !posts.length && !error ? <Empty>Aucune publication pour ce hashtag.</Empty> : null}
+    {hasMore && !loading && <button className="button secondary" onClick={loadMore}>Voir plus</button>}
+  </div>;
+}
+
+async function fetchSavedPosts(userId, offset) {
+  const { data, error } = await supabase.from('saved_posts').select('post_id').eq('user_id', userId)
+    .order('created_at', { ascending: false }).order('post_id', { ascending: false })
+    .range(offset, offset + socialPageSize - 1);
+  if (error) throw error;
+  const ids = (data || []).map((row) => row.post_id);
+  if (!ids.length) return { posts: [], hasMore: false };
+  const postsResult = await supabase.from('posts').select('*').in('id', ids);
+  if (postsResult.error) throw postsResult.error;
+  const byId = new Map((await addPostAuthors(postsResult.data || [])).map((post) => [post.id, post]));
+  return { posts: ids.map((id) => byId.get(id)).filter(Boolean), hasMore: ids.length === socialPageSize, offset: offset + ids.length };
+}
+
+function SavedPosts({ userId }) {
+  const [posts, setPosts] = useState([]);
+  const [offset, setOffset] = useState(0);
+  const [hasMore, setHasMore] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const load = useCallback(async () => {
+    setLoading(true); setError('');
+    try {
+      const result = await fetchSavedPosts(userId, 0);
+      setPosts(result.posts); setOffset(result.offset || 0); setHasMore(result.hasMore);
+    } catch (loadError) { setError(blankError(loadError)); }
+    finally { setLoading(false); }
+  }, [userId]);
+  useEffect(() => {
+    load();
+    window.addEventListener('axia:saved-posts-changed', load);
+    return () => window.removeEventListener('axia:saved-posts-changed', load);
+  }, [load]);
+  const loadMore = async () => {
+    setLoading(true); setError('');
+    try {
+      const result = await fetchSavedPosts(userId, offset);
+      setPosts((current) => [...current, ...result.posts]); setOffset(result.offset || offset); setHasMore(result.hasMore);
+    } catch (loadError) { setError(blankError(loadError)); }
+    finally { setLoading(false); }
+  };
+  return <div className="saved-post-list"><ErrorMessage>{error}</ErrorMessage>
+    {posts.map((post) => <PostCard key={post.id} post={post} currentUserId={userId} />)}
+    {loading ? <LoadingSkeleton /> : !posts.length && !error ? <p className="muted">Aucune publication enregistrée pour l’instant.</p> : null}
+    {hasMore && !loading && <button className="button secondary" onClick={loadMore}>Voir plus</button>}
+  </div>;
 }
 
 function OneRmSummary() {
@@ -1560,6 +1668,7 @@ function YouScreen() {
   const signOut = useAuthStore((state) => state.signOut);
   const avatarInput = useRef(null);
   const [workouts, setWorkouts] = useState([]);
+  const [streak, setStreak] = useState(0);
   const [profilePhotos, setProfilePhotos] = useState([]);
   const [selectedPhoto, setSelectedPhoto] = useState(null);
   const [profileMediaTab, setProfileMediaTab] = useState('photos');
@@ -1576,12 +1685,21 @@ function YouScreen() {
       supabase.from('workouts').select('*').eq('user_id', profile.id).order('created_at', { ascending: false }).limit(200),
       supabase.from('follows').select('*', { count: 'exact', head: true }).eq('following_id', profile.id),
       supabase.from('follows').select('*', { count: 'exact', head: true }).eq('follower_id', profile.id),
-      supabase.from('posts').select('id,photo_url,selfie_url,caption,created_at')
+      supabase.from('posts').select('id,user_id,photo_url,selfie_url,caption,created_at')
         .eq('user_id', profile.id).or('photo_url.not.is.null,selfie_url.not.is.null')
         .order('created_at', { ascending: false }).limit(100),
     ]);
     const queryError = workoutResult.error || followersResult.error || followingResult.error || postResult.error;
     if (queryError) throw queryError;
+    const workoutDates = [];
+    for (let offset = 0; ; offset += 1000) {
+      const { data, error: datesError } = await supabase.from('workouts').select('id,created_at')
+        .eq('user_id', profile.id).order('created_at', { ascending: false }).order('id', { ascending: false })
+        .range(offset, offset + 999);
+      if (datesError) throw datesError;
+      workoutDates.push(...(data || []).map((workout) => workout.created_at));
+      if (!data || data.length < 1000) break;
+    }
     const workoutIds = (workoutResult.data || []).map((workout) => workout.id);
     if (workoutIds.length) {
       const { data: sets, error: setsError } = await supabase.from('workout_sets')
@@ -1592,6 +1710,7 @@ function YouScreen() {
       setVolume(0);
     }
     setWorkouts(workoutResult.data || []);
+    setStreak(workoutStreak(workoutDates));
     setProfilePhotos(postResult.data || []);
     setFollowers(followersResult.count || 0);
     setFollowing(followingResult.count || 0);
@@ -1656,18 +1775,6 @@ function YouScreen() {
     setSelectedPhoto((current) => current?.id === post.id ? null : current);
   };
   const totalMinutes = workouts.reduce((sum, workout) => sum + Number(workout.duration_min || 0), 0);
-  const days = new Set(workouts.map((workout) => workout.created_at.slice(0, 10)));
-  const streak = (() => {
-    let cursor = new Date();
-    cursor.setUTCHours(0, 0, 0, 0);
-    if (!days.has(cursor.toISOString().slice(0, 10))) cursor.setUTCDate(cursor.getUTCDate() - 1);
-    let count = 0;
-    while (days.has(cursor.toISOString().slice(0, 10))) {
-      count += 1;
-      cursor.setUTCDate(cursor.getUTCDate() - 1);
-    }
-    return count;
-  })();
   if (loading) return <LoadingSkeleton />;
   return (
     <div className="page-stack">
@@ -1699,6 +1806,7 @@ function YouScreen() {
         </div>
       </Card>}
       <div className="stat-grid"><Stat label="Séances" value={workouts.length} icon={<Dumbbell />} /><Stat label="Temps" value={`${Math.floor(totalMinutes / 60)} h`} icon={<Clock3 />} /><Stat label="Volume" value={`${volume.toLocaleString('fr-CA')} lbs`} icon={<BarChart3 />} /><button type="button" className="card stat-card bmi-card" onClick={() => setBmiOpen(true)}><Activity size={18} /><b style={{ color: bmiColor(profile.bmi) }}>{profile.bmi == null ? '—' : Number(profile.bmi).toFixed(1)}</b><small>IMC</small></button></div>
+      <Card className="streak-card"><span aria-hidden="true">🔥</span><b>{streak} jour{streak > 1 ? 's' : ''}</b><span>de streak</span></Card>
       {bmiOpen && <BmiDialog profile={profile} onClose={() => setBmiOpen(false)} refreshProfile={refreshProfile} />}
       <Card><div className="section-heading"><div><h2>Progression de force</h2><p className="muted">Estimation 1RM par semaine · lbs</p></div></div><StrengthChart points={points} /><ErrorMessage>{chartError}</ErrorMessage></Card>
       <Card className="profile-media-section">
@@ -1708,6 +1816,9 @@ function YouScreen() {
           </button>
           <button type="button" role="tab" aria-selected={profileMediaTab === 'videos'} className={profileMediaTab === 'videos' ? 'active' : ''} onClick={() => setProfileMediaTab('videos')}>
             <Play size={19} /><span>Vidéos</span>
+          </button>
+          <button type="button" role="tab" aria-selected={profileMediaTab === 'saved'} className={profileMediaTab === 'saved' ? 'active' : ''} onClick={() => setProfileMediaTab('saved')}>
+            <span>Enregistrés</span>
           </button>
         </div>
         {profileMediaTab === 'photos' && (profilePhotos.length
@@ -1722,6 +1833,7 @@ function YouScreen() {
           ))}</div>
           : <p className="muted">Aucune photo publiée pour l’instant.</p>)}
         {profileMediaTab === 'videos' && <p className="muted">Aucune vidéo pour l’instant.</p>}
+        {profileMediaTab === 'saved' && <SavedPosts userId={profile.id} />}
       </Card>
       <Card><h2>Badges</h2><div className="badge-grid">{[
         ['Premier streak', streak > 0, <Flame key="streak" />], ['10 séances', workouts.length >= 10, <Trophy key="workouts" />],
@@ -1736,7 +1848,7 @@ function YouScreen() {
           <button type="button" className="icon-button profile-photo-close" aria-label="Fermer la photo" onClick={() => setSelectedPhoto(null)}><X size={20} /></button>
           <MediaImage className="profile-photo-full" src={selectedPhoto.photo_url || selectedPhoto.selfie_url} alt="Photo publiée agrandie" />
           {selectedPhoto.photo_url && selectedPhoto.selfie_url && <MediaImage className="profile-photo-full-selfie" src={selectedPhoto.selfie_url} alt="Selfie publié" />}
-          {selectedPhoto.caption && <p>{selectedPhoto.caption}</p>}
+          {selectedPhoto.caption && <p><SocialText text={selectedPhoto.caption} /></p>}
         </div>
       </div>}
     </div>
@@ -1977,7 +2089,7 @@ function PublicProfileScreen() {
       {notice && <p className="success" role="status">{notice}</p>}
       <Card className="profile-card"><Avatar src={profile.avatar_url} name={profile.display_name} size={76} /><div className="profile-main"><h2>{profile.display_name}</h2><p className="muted">@{profile.username}</p><div className="profile-counts"><b>{counts.followers}</b> abonnés <b>{counts.following}</b> abonnements</div></div>{ownProfile.id !== id && <div className="profile-actions public-profile-actions"><button className={`button ${following ? 'secondary' : 'primary'}`} onClick={toggleFollow}>{following ? 'Abonné ✓' : 'Suivre'}</button><Link className="button secondary" to={`/inbox/${id}`} aria-label="Envoyer un message"><MessageSquare size={17} /> Message</Link></div>}</Card>
       <div className="tabs">{['Activités', 'Photos', 'Stats'].map((item) => <button key={item} className={tab === item ? 'active' : ''} onClick={() => setTab(item)}>{item}</button>)}</div>
-      {tab === 'Activités' && <>{posts.map((post) => <PostCard key={post.id} post={post} showActions={false} currentUserId={ownProfile.id} onDelete={deletePost} />)}{workouts.map((workout) => <Card className="workout-history" key={workout.id}><Dumbbell size={18} /><div><b>{workout.title}</b><small>{workout.duration_min || 0} min · {new Date(workout.created_at).toLocaleDateString('fr-FR')}</small></div></Card>)}</>}
+      {tab === 'Activités' && <>{posts.map((post) => <PostCard key={post.id} post={{ ...post, display_name: profile.display_name, username: profile.username, avatar_url: profile.avatar_url }} currentUserId={ownProfile.id} onDelete={deletePost} />)}{workouts.map((workout) => <Card className="workout-history" key={workout.id}><Dumbbell size={18} /><div><b>{workout.title}</b><small>{workout.duration_min || 0} min · {new Date(workout.created_at).toLocaleDateString('fr-FR')}</small></div></Card>)}</>}
       {tab === 'Photos' && <div className="photo-grid profile-photo-grid">{posts.filter((post) => post.photo_url || post.selfie_url).map((post) => (
         <div className="profile-photo-tile" key={post.id}>
           <div className="profile-photo-open"><MediaImage src={post.photo_url || post.selfie_url} alt="Photo publiée" /></div>
@@ -2039,7 +2151,7 @@ function CommentsScreen() {
       setError(blankError(deleteError));
     }
   };
-  return <div className="page-stack"><PageTitle action={<Link className="button secondary" to="/"><ArrowLeft size={16} /> Accueil</Link>}>Commentaires</PageTitle>{comments.length ? comments.map((comment) => <Card className="comment-row" key={comment.id}><Avatar src={comment.author?.avatar_url} name={comment.author?.display_name} size={36} /><div><b>{comment.author?.display_name || comment.author?.username || 'Membre'}</b><small>{timeAgo(comment.created_at)}</small><p>{comment.text}</p></div>{comment.user_id === profile.id && <button className="icon-button comment-delete" type="button" aria-label="Supprimer le commentaire" onClick={() => deleteComment(comment)}><Trash2 size={16} /></button>}</Card>) : <Empty>Soyez le premier à commenter.</Empty>}<form className="comment-form" onSubmit={send}><input value={text} onChange={(event) => setText(event.target.value)} placeholder="Écrire un commentaire…" maxLength={1000} /><button className="button primary" disabled={busy || !text.trim()}><Send size={17} /> Envoyer</button></form><ErrorMessage>{error}</ErrorMessage></div>;
+  return <div className="page-stack"><PageTitle action={<Link className="button secondary" to="/"><ArrowLeft size={16} /> Accueil</Link>}>Commentaires</PageTitle>{comments.length ? comments.map((comment) => <Card className="comment-row" key={comment.id}><Avatar src={comment.author?.avatar_url} name={comment.author?.display_name} size={36} /><div><b>{comment.author?.display_name || comment.author?.username || 'Membre'}</b><small>{timeAgo(comment.created_at)}</small><p><SocialText text={comment.text} /></p></div>{comment.user_id === profile.id && <button className="icon-button comment-delete" type="button" aria-label="Supprimer le commentaire" onClick={() => deleteComment(comment)}><Trash2 size={16} /></button>}</Card>) : <Empty>Soyez le premier à commenter.</Empty>}<form className="comment-form" onSubmit={send}><MentionInput userId={profile.id} value={text} onChange={setText} placeholder="Écrire un commentaire…" maxLength={1000} /><button className="button primary" disabled={busy || !text.trim()}><Send size={17} /> Envoyer</button></form><ErrorMessage>{error}</ErrorMessage></div>;
 }
 
 function CreatePostScreen() {
@@ -2151,7 +2263,7 @@ function CreatePostScreen() {
             </div>
           </div>
         </div>
-        <label>Légende<textarea value={caption} onChange={(event) => setCaption(event.target.value)} placeholder="Comment s’est passée votre séance ?" maxLength={1000} /></label>
+        <label>Légende<MentionInput multiline userId={profile.id} value={caption} onChange={setCaption} placeholder="Comment s’est passée votre séance ?" maxLength={1000} /></label>
         <ErrorMessage>{error}</ErrorMessage>
         <button className="button primary wide" disabled={busy || (!photo && !selfie && !caption.trim())}>{busy ? 'Publication…' : 'Partager'}</button>
       </form></Card>

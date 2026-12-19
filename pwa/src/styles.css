@@ -161,6 +161,15 @@ label.stack, .stack label { display: flex; flex-direction: column; gap: 7px; col
 .post-actions { display: flex; align-items: center; gap: 18px; padding: 10px 15px 14px; }
 .post-actions button, .post-actions a { display: inline-flex; align-items: center; gap: 6px; padding: 0; border: 0; color: #d9e4f3; background: transparent; font-size: 13px; cursor: pointer; }
 .post-actions .liked { color: #ff647a; }
+.reaction-control { position: relative; }
+.reaction-current { font-size: 20px; line-height: 1; }
+.reaction-menu { position: absolute; z-index: 15; bottom: calc(100% + 8px); left: -4px; display: flex; gap: 5px; padding: 6px; border: 1px solid var(--border); border-radius: 25px; background: #1b3556; box-shadow: 0 6px 20px #0008; }
+.post-actions .reaction-menu button { min-width: 35px; min-height: 35px; justify-content: center; border-radius: 50%; font-size: 23px; }
+.reaction-menu button[aria-pressed="true"] { background: #35577e; }
+.reaction-summary { display: flex; flex-wrap: wrap; gap: 10px; padding: 0 15px 12px; color: #d9e4f3; font-size: 12px; }
+.post-social-error { padding: 0 15px 10px; }
+.social-link { color: #1e6fff; overflow-wrap: anywhere; }
+.social-link:hover, .social-link:focus-visible { text-decoration: underline; }
 .one-rm-cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
 .one-rm-card { position: relative; display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 8px; padding: 13px 42px 13px 13px; }
 .one-rm-card .stat-icon { grid-row: span 2; width: 34px; height: 34px; display: grid; place-items: center; border-radius: 11px; color: #9dc2ff; background: #1b3556; }
@@ -340,6 +349,9 @@ label.stack, .stack label { display: flex; flex-direction: column; gap: 7px; col
 .drag-handle { flex: 0 0 30px; min-height: 38px; display: grid; place-items: center; padding: 0; border: 0; color: var(--muted); background: transparent; cursor: grab; touch-action: none; }
 .drag-handle:active { cursor: grabbing; }
 .bmi-card { color: inherit; cursor: pointer; }
+.streak-card { display: flex; align-items: center; gap: 8px; padding: 12px 17px; font-size: 14px; }
+.streak-card span:last-child { color: var(--muted); }
+.saved-post-list { display: flex; flex-direction: column; gap: 12px; }
 .bmi-dialog { width: min(420px, 100%); }
 .skeleton-list { display: grid; gap: 14px; }
 .skeleton { border-radius: 14px; background: linear-gradient(90deg, #132238 25%, #213653 45%, #132238 65%); background-size: 220% 100%; animation: skeleton-shimmer 1.4s linear infinite; }
@@ -356,6 +368,12 @@ label.stack, .stack label { display: flex; flex-direction: column; gap: 7px; col
 .comment-row p { margin: 4px 0 0; font-size: 14px; }
 .comment-form { display: flex; align-items: center; gap: 8px; padding: 9px; border: 1px solid var(--border); border-radius: 14px; background: var(--card); }
 .comment-form input { flex: 1; min-width: 0; min-height: 36px; padding: 7px 10px; border: 0; outline: none; background: transparent; }
+.mention-input { position: relative; flex: 1; min-width: 0; }
+.mention-input input, .mention-input textarea { width: 100%; }
+.mention-suggestions { position: absolute; z-index: 30; top: 100%; left: 0; right: 0; display: flex; flex-direction: column; max-height: 220px; overflow-y: auto; padding: 5px; border: 1px solid var(--border); border-radius: 10px; background: #132238; box-shadow: 0 8px 20px #0008; }
+.mention-suggestions button { display: flex; flex-direction: column; gap: 3px; padding: 8px; border: 0; border-radius: 6px; color: #fff; background: transparent; text-align: left; cursor: pointer; }
+.mention-suggestions button:hover, .mention-suggestions button:focus-visible { background: #1b3556; }
+.mention-suggestions span { color: var(--muted); font-size: 12px; }
 .capture-pickers { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .file-picker-card { display: flex; min-width: 0; flex-direction: column; gap: 7px; }
 .file-picker, .camera-fallback { position: relative; min-height: 110px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 7px; border: 1px dashed #385474; border-radius: 14px; color: #acc9f5; background: #102039; text-align: center; cursor: pointer; }
