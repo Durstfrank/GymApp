@@ -21,6 +21,8 @@ Existing accounts can still sign in without an invitation; all new accounts requ
 
 The `Deploy Axia PWA` workflow builds `pwa/` and deploys to GitHub Pages on pushes to `main`. Enable **Settings → Pages → Build and deployment → GitHub Actions** once for the repository.
 
+If the first deployment failed before Pages was enabled, start a new run from **Actions → Deploy Axia PWA → Run workflow**.
+
 The app URL is `https://durstfrank.github.io/GymApp/`.
 
 On iPhone, open that URL in Safari, tap **Share**, then **Add to Home Screen**.
