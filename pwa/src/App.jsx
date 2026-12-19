@@ -396,10 +396,13 @@ function StoryBar() {
       {(() => {
         const ownStory = stories.find((group) => group.userId === profile?.id);
         return (
-          <button className="story-item" onClick={() => navigate(ownStory ? `/story/${profile.id}` : '/create-story')}>
-            <span className={`story-ring ${ownStory ? '' : 'empty-ring'}`}><Avatar src={profile?.avatar_url} name={profile?.display_name} size={48} />{!ownStory && <i>+</i>}</span>
-            <span>Votre story</span>
-          </button>
+          <div className="story-item">
+            <button className="story-item-main" onClick={() => navigate(ownStory ? `/story/${profile.id}` : '/create-story')}>
+              <span className={`story-ring ${ownStory ? '' : 'empty-ring'}`}><Avatar src={profile?.avatar_url} name={profile?.display_name} size={48} /></span>
+              <span>Votre story</span>
+            </button>
+            <button className="story-add-button" aria-label="Ajouter une story" onClick={() => navigate('/create-story')}><Plus size={15} /></button>
+          </div>
         );
       })()}
       {stories.filter((group) => group.userId !== profile?.id).map((group) => (
@@ -2003,10 +2006,13 @@ function CreateStoryScreen() {
 function StoryViewerScreen() {
   const { userId } = useParams();
   const navigate = useNavigate();
+  const profile = useAuthStore((state) => state.profile);
   const [groups, setGroups] = useState([]);
   const [groupIndex, setGroupIndex] = useState(0);
   const [storyIndex, setStoryIndex] = useState(0);
   const [loading, setLoading] = useState(true);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState('');
   useEffect(() => {
     let active = true;
     const load = async () => {
@@ -2047,11 +2053,45 @@ function StoryViewerScreen() {
     const timer = setTimeout(() => advance(1), story.media_type === 'video' ? 10000 : 5000);
     return () => clearTimeout(timer);
   }, [story, advance]);
+  const deleteStory = async () => {
+    if (!story || story.user_id !== profile?.id || deleting) return;
+    if (!window.confirm('Supprimer cette story ?')) return;
+    setDeleting(true);
+    setDeleteError('');
+    try {
+      const { data, error } = await supabase.from('stories').delete()
+        .eq('id', story.id).eq('user_id', profile.id).select('id');
+      if (error) throw error;
+      if (!data?.length) throw new Error('La story n’a pas pu être supprimée.');
+
+      const remainingStories = currentGroup.stories.filter((item) => item.id !== story.id);
+      if (remainingStories.length) {
+        setGroups((current) => current.map((group) => (
+          group.id === currentGroup.id ? { ...group, stories: remainingStories } : group
+        )));
+        setStoryIndex((index) => Math.min(index, remainingStories.length - 1));
+      } else {
+        const remainingGroups = groups.filter((group) => group.id !== currentGroup.id);
+        setGroups(remainingGroups);
+        if (remainingGroups.length) {
+          setGroupIndex(Math.min(groupIndex, remainingGroups.length - 1));
+          setStoryIndex(0);
+        } else {
+          navigate('/');
+        }
+      }
+    } catch (error) {
+      setDeleteError(blankError(error));
+    } finally {
+      setDeleting(false);
+    }
+  };
   if (loading) return <div className="story-viewer">Chargement…</div>;
   if (!story) return <div className="story-viewer"><p>Aucune story active.</p><button className="button secondary" onClick={() => navigate('/')}>Fermer</button></div>;
   return <div className="story-viewer">
     <div className="story-progress">{currentGroup.stories.map((item, index) => <span key={item.id}><i className={index < storyIndex ? 'done' : index === storyIndex ? 'current' : ''} /></span>)}</div>
-    <header className="story-owner"><Avatar src={currentGroup.profile.avatar_url} name={currentGroup.profile.display_name} size={35} /><b>{currentGroup.profile.display_name || currentGroup.profile.username}</b><small>{timeAgo(story.created_at)}</small><button className="icon-button light" onClick={() => navigate('/')}><X size={21} /></button></header>
+    <header className="story-owner"><Avatar src={currentGroup.profile.avatar_url} name={currentGroup.profile.display_name} size={35} /><b>{currentGroup.profile.display_name || currentGroup.profile.username}</b><small>{timeAgo(story.created_at)}</small><div className="story-owner-actions">{story.user_id === profile?.id && <button className="icon-button light" aria-label="Supprimer la story" title="Supprimer la story" disabled={deleting} onClick={deleteStory}><MoreHorizontal size={21} /></button>}<button className="icon-button light" aria-label="Fermer" onClick={() => navigate('/')}><X size={21} /></button></div></header>
+    {deleteError && <p className="story-delete-error" role="alert">{deleteError}</p>}
     {story.media_type === 'video' ? <MediaVideo key={story.id} src={story.media_url} autoPlay playsInline className="story-media" /> : <MediaImage key={story.id} className="story-media" src={story.media_url} alt="Story" />}
     {story.selfie_url && <MediaImage className="story-selfie" src={story.selfie_url} alt="Selfie de story" />}
     <button className="story-tap left" aria-label="Story précédente" onClick={() => advance(-1)} /><button className="story-tap right" aria-label="Story suivante" onClick={() => advance(1)} />
