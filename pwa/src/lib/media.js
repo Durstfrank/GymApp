@@ -68,10 +68,11 @@ export async function resolveMediaUrl(value) {
 export async function uploadMedia(blob, folder, userId, extension = 'jpg') {
   const path = `${folder}/${userId}/${crypto.randomUUID()}.${extension}`;
   const contentType = blob.type || (extension === 'jpg' ? 'image/jpeg' : 'video/mp4');
-  const { error } = await supabase.storage.from('media').upload(path, blob, {
+  const { data, error } = await supabase.storage.from('media').upload(path, blob, {
     contentType,
     upsert: false,
   });
   if (error) throw error;
-  return path;
+  if (data?.path !== path) throw new Error('Supabase n’a pas confirmé le chemin du fichier téléversé.');
+  return data.path;
 }

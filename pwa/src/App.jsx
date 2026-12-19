@@ -15,6 +15,61 @@ import { exerciseCatalog, muscleGroups } from './lib/catalog';
 import { programs } from './data/programs';
 
 const blankError = (error) => error?.message || 'Une erreur est survenue.';
+const customProgramsStorageKey = (userId) => `axia-custom-programs:${userId}`;
+const customProgramTypes = [
+  { id: 'force', label: 'Force', category: 'force', sets: 5, reps: '5', rest_seconds: 180 },
+  { id: 'endurance', label: 'Endurance', category: 'endurance', sets: 3, reps: '15-20', rest_seconds: 45 },
+  { id: 'hypertrophie', label: 'Hypertrophie', category: 'hypertrophie', sets: 3, reps: '8-12', rest_seconds: 90 },
+  { id: 'full-body', label: 'Full Body', category: 'populaire', sets: 3, reps: '8-12', rest_seconds: 90 },
+  { id: 'cardio-musculation', label: 'Cardio / Musculation', category: 'endurance', sets: 3, reps: '15-20', rest_seconds: 45 },
+  { id: 'pliometrie', label: 'Pliométrie', category: 'pliometrie', sets: 3, reps: '8-10', rest_seconds: 90 },
+  { id: 'populaire', label: 'Autre / Populaire', category: 'populaire', sets: 3, reps: '10', rest_seconds: 60 },
+];
+const popularExerciseNames = [
+  'Développé couché barre', 'Squat barre', 'Soulevé de terre', 'Tractions pronation',
+  'Développé militaire', 'Rowing barre', 'Presse à cuisses', 'Pompes',
+  'Développé incliné haltères', 'Hip thrust', 'Élévations latérales',
+  'Curl barre EZ', 'Planche', 'Soulevé de terre roumain', 'Course sur tapis',
+  'Rameur', 'Burpees', 'Corde à sauter', 'Crunch à la poulie',
+];
+const recommendedExerciseNames = {
+  force: ['Squat barre', 'Développé couché barre', 'Soulevé de terre', 'Développé militaire', 'Rowing barre', 'Tractions pronation'],
+  endurance: ['Pompes', 'Tractions pronation', 'Planche', 'Planche latérale', 'Burpees', 'Corde à sauter', 'Course sur tapis', 'Vélo stationnaire', 'Rameur', 'Crunch au sol', 'Relevés de jambes suspendu'],
+  hypertrophie: ['Développé couché barre', 'Squat barre', 'Soulevé de terre roumain', 'Presse à cuisses', 'Élévations latérales', 'Écarté à la poulie', 'Curl barre EZ', 'Curl haltères alterné', 'Extension triceps à la poulie', 'Leg extension', 'Leg curl assis', 'Hip thrust'],
+  pliometrie: ['Burpees', 'Corde à sauter', 'Pompes', 'Fentes marchées', 'Fentes bulgares', 'Step-up', 'Squat barre'],
+};
+const normalizeExerciseName = (name = '') => name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+const programPopularity = (exercise) => {
+  const name = normalizeExerciseName(exercise.name);
+  const index = popularExerciseNames.findIndex((popular) => name === normalizeExerciseName(popular));
+  return index < 0 ? popularExerciseNames.length + 1 : index;
+};
+const isRecommendedProgramExercise = (exercise, type) => {
+  const name = normalizeExerciseName(exercise.name);
+  const recommendations = recommendedExerciseNames[type.category]
+    || (type.category === 'populaire' ? popularExerciseNames.slice(0, 12) : []);
+  return recommendations.some((recommended) => name === normalizeExerciseName(recommended));
+};
+const isValidCustomProgram = (program) => Boolean(
+  program && program.is_custom === true && typeof program.id === 'string' && typeof program.name === 'string'
+  && Array.isArray(program.sessions) && program.sessions.length > 0
+  && program.sessions.every((session) => Array.isArray(session.exercises)
+    && session.exercises.every((exercise) => typeof exercise.name === 'string' && exercise.name.length > 0)),
+);
+function readCustomPrograms(userId) {
+  try {
+    const stored = localStorage.getItem(customProgramsStorageKey(userId));
+    if (!stored) return [];
+    const parsed = JSON.parse(stored);
+    if (!Array.isArray(parsed)) throw new Error('La liste des programmes enregistrés est invalide.');
+    const valid = parsed.filter(isValidCustomProgram);
+    if (valid.length !== parsed.length) console.warn('Des programmes locaux invalides ont été ignorés.');
+    return valid;
+  } catch (error) {
+    console.error('Impossible de charger les programmes personnalisés.', error);
+    return [];
+  }
+}
 const timeAgo = (value) => {
   const mins = Math.max(0, Math.floor((Date.now() - new Date(value).getTime()) / 60000));
   if (mins < 1) return 'à l’instant';
@@ -456,7 +511,10 @@ function PostCard({ post, liked, onLike, showActions = true }) {
         <Link to={`/u/${post.user_id}`} className="identity"><Avatar src={post.avatar_url} name={post.display_name || post.username} /><span><b>{post.display_name || post.username || 'Athlète'}</b><small>@{post.username} · {timeAgo(post.created_at)}</small></span></Link>
         <button className="icon-button" aria-label="Plus"><MoreHorizontal size={20} /></button>
       </header>
-      {post.photo_url && <div className="post-photo-wrap"><MediaImage className="post-photo" src={post.photo_url} alt="Publication Axia" />{post.selfie_url && <MediaImage className="post-selfie" src={post.selfie_url} alt="Selfie de séance" />}</div>}
+      {(post.photo_url || post.selfie_url) && <div className="post-photo-wrap">
+        <MediaImage className="post-photo" src={post.photo_url || post.selfie_url} alt="Publication Axia" />
+        {post.photo_url && post.selfie_url && <MediaImage className="post-selfie" src={post.selfie_url} alt="Selfie de séance" />}
+      </div>}
       {post.caption && <p className="post-caption"><b>{post.username}</b> {post.caption}</p>}
       {post.music_title && <p className="post-meta">♫ {post.music_title}{post.music_artist ? ` — ${post.music_artist}` : ''}</p>}
       {showActions && <>
@@ -565,6 +623,8 @@ function TrainScreen() {
   const [group, setGroup] = useState('Tout');
   const [exercises, setExercises] = useState(exerciseCatalog);
   const [selectedProgramId, setSelectedProgramId] = useState(null);
+  const [customPrograms, setCustomPrograms] = useState(() => readCustomPrograms(profile.id));
+  const [showProgramBuilder, setShowProgramBuilder] = useState(false);
   const [error, setError] = useState('');
   useEffect(() => {
     if (profile?.id) refreshProfile().catch((loadError) => setError(blankError(loadError)));
@@ -589,12 +649,19 @@ function TrainScreen() {
     (group === 'Tout' || item.muscle_group?.toLowerCase() === group.toLowerCase())
     && item.name?.toLowerCase().includes(query.toLowerCase())
   )), [exercises, group, query]);
+  const allPrograms = useMemo(() => [...customPrograms, ...programs], [customPrograms]);
 
   const startSession = (program, workout) => {
     const byName = new Map(exercises.map((exercise) => [exercise.name.toLowerCase(), exercise]));
     const selected = workout.exercises.map((exercise) => {
       const match = byName.get(exercise.name.toLowerCase());
-      return { ...(match || {}), ...exercise, id: asUuidOrNull(match?.id), muscle_group: match?.muscle_group || '' };
+      return {
+        ...(match || {}),
+        ...exercise,
+        reps: Number.parseInt(String(exercise.reps), 10) || 8,
+        id: asUuidOrNull(match?.id),
+        muscle_group: match?.muscle_group || '',
+      };
     });
     navigate('/workout', {
       state: {
@@ -605,16 +672,35 @@ function TrainScreen() {
       },
     });
   };
+  const saveCustomProgram = (program) => {
+    try {
+      const nextPrograms = [program, ...customPrograms];
+      localStorage.setItem(customProgramsStorageKey(profile.id), JSON.stringify(nextPrograms));
+      setCustomPrograms(nextPrograms);
+      setSelectedProgramId(program.id);
+      setError('');
+      setShowProgramBuilder(false);
+      return '';
+    } catch (saveError) {
+      return blankError(saveError);
+    }
+  };
 
   return (
     <div className="page-stack">
       <PageTitle detail="Programmes, exercices et progression">Entraînement</PageTitle>
       <OneRmSummary />
-      <Card><h2>Programmes</h2><div className="program-grid">
-        {programs.map((program) => (
+      <Card>
+        <div className="section-heading programs-heading">
+          <h2>Programmes</h2>
+          <button type="button" className="button secondary program-create-button" onClick={() => setShowProgramBuilder(true)}><Plus size={16} /> Créer</button>
+        </div>
+        <div className="program-grid">
+        {allPrograms.map((program) => (
           <section className="program-panel" key={program.id}>
             <button className="program-card" aria-expanded={selectedProgramId === program.id} onClick={() => setSelectedProgramId((current) => current === program.id ? null : program.id)}>
               <span className="program-icon"><Zap size={20} /></span><b>{program.name}</b>
+              {program.is_custom && <span className="program-custom-badge">Mon programme</span>}
               <small>{program.description}</small>
               <span className="link-inline">{program.days_per_week} jours/semaine · {program.sessions.length} séances <ChevronDown size={14} /></span>
             </button>
@@ -622,14 +708,16 @@ function TrainScreen() {
               {program.sessions.map((workout) => (
                 <div className="program-session" key={workout.name}>
                   <div><b>{workout.name}</b><small>{workout.duration_min} min · {workout.exercises.length} exercices</small></div>
-                  <p>{workout.exercises.map((exercise) => `${exercise.name} ${exercise.sets}×${exercise.reps} · repos ${exercise.rest_seconds}s`).join(' · ')}</p>
+                  <p>{workout.exercises.map((exercise) => `${exercise.name} ${exercise.sets}×${exercise.rep_range || exercise.reps} · repos ${exercise.rest_seconds}s`).join(' · ')}</p>
                   <button className="button secondary" onClick={() => startSession(program, workout)}>Ouvrir la séance <ArrowUpRight size={15} /></button>
                 </div>
               ))}
             </div>}
           </section>
         ))}
-      </div></Card>
+        </div>
+      </Card>
+      {showProgramBuilder && <CreateProgramDialog exercises={exercises} onClose={() => setShowProgramBuilder(false)} onSave={saveCustomProgram} />}
       <Card>
         <div className="section-heading"><div><h2>Bibliothèque d’exercices</h2><p className="muted">{exerciseCatalog.length} mouvements prêts à suivre</p></div></div>
         <label className="search-field"><Search size={18} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Rechercher un exercice" /></label>
@@ -643,6 +731,164 @@ function TrainScreen() {
           </div>
         ))}</div>
       </Card>
+    </div>
+  );
+}
+
+function CreateProgramDialog({ exercises, onClose, onSave }) {
+  const [typeId, setTypeId] = useState('force');
+  const [name, setName] = useState('');
+  const [query, setQuery] = useState('');
+  const [selectedExercises, setSelectedExercises] = useState([]);
+  const [error, setError] = useState('');
+  const type = customProgramTypes.find((item) => item.id === typeId) || customProgramTypes[0];
+  const orderedExercises = useMemo(() => exercises
+    .filter((exercise) => `${exercise.name} ${exercise.muscle_group || ''}`.toLowerCase().includes(query.trim().toLowerCase()))
+    .map((exercise) => ({
+      exercise,
+      recommended: isRecommendedProgramExercise(exercise, type),
+      popularity: programPopularity(exercise),
+    }))
+    .sort((left, right) => Number(right.recommended) - Number(left.recommended)
+      || left.popularity - right.popularity
+      || left.exercise.name.localeCompare(right.exercise.name, 'fr')),
+  [exercises, query, type]);
+
+  const toggleExercise = (exercise) => {
+    setSelectedExercises((current) => {
+      if (current.some((item) => item.name === exercise.name)) {
+        return current.filter((item) => item.name !== exercise.name);
+      }
+      return [...current, {
+        name: exercise.name,
+        muscle_group: exercise.muscle_group || '',
+        sets: String(type.sets),
+        reps: type.reps,
+        rest_seconds: String(type.rest_seconds),
+      }];
+    });
+    setError('');
+  };
+  const updateExercise = (exerciseName, field, value) => {
+    setSelectedExercises((current) => current.map((item) => (
+      item.name === exerciseName ? { ...item, [field]: value } : item
+    )));
+  };
+  const create = (event) => {
+    event.preventDefault();
+    if (!selectedExercises.length) {
+      setError('Ajoutez au moins un exercice à votre programme.');
+      return;
+    }
+    const parsedExercises = [];
+    for (const exercise of selectedExercises) {
+      const sets = Number(exercise.sets);
+      const restSeconds = Number(exercise.rest_seconds);
+      const repsMatch = exercise.reps.trim().match(/^(\d+)(?:-(\d+))?$/);
+      if (!Number.isInteger(sets) || sets < 1 || sets > 20
+        || !Number.isInteger(restSeconds) || restSeconds < 0 || restSeconds > 900
+        || !repsMatch || Number(repsMatch[1]) < 1 || Number(repsMatch[1]) > 100
+        || (repsMatch[2] && (Number(repsMatch[2]) < Number(repsMatch[1]) || Number(repsMatch[2]) > 100))) {
+        setError(`Vérifiez les séries, répétitions et le repos de « ${exercise.name} ».`);
+        return;
+      }
+      const minReps = Number(repsMatch[1]);
+      const maxReps = Number(repsMatch[2] || repsMatch[1]);
+      parsedExercises.push({
+        name: exercise.name,
+        muscle_group: exercise.muscle_group,
+        sets,
+        reps: Math.round((minReps + maxReps) / 2),
+        rep_range: exercise.reps.trim(),
+        rest_seconds: restSeconds,
+      });
+    }
+    const program = {
+      id: crypto.randomUUID(),
+      name: name.trim() || `Mon programme ${type.label} · ${new Date().toLocaleDateString('fr-CA')}`,
+      description: `${type.label} · ${parsedExercises.length} exercices personnalisés`,
+      training_type: type.label,
+      days_per_week: 3,
+      is_custom: true,
+      sessions: [{ name: 'Séance 1', duration_min: 45, exercises: parsedExercises }],
+    };
+    const saveError = onSave(program);
+    if (saveError) setError(saveError);
+  };
+  const selectedNames = new Set(selectedExercises.map((item) => item.name));
+  const renderTypeButton = (item) => (
+    <button
+      type="button"
+      key={item.id}
+      className={`program-type-option ${typeId === item.id ? 'selected' : ''}`}
+      aria-pressed={typeId === item.id}
+      onClick={() => setTypeId(item.id)}
+    >
+      {item.label}
+    </button>
+  );
+
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      <form className="card program-builder-dialog" role="dialog" aria-modal="true" aria-labelledby="program-builder-title" onClick={(event) => event.stopPropagation()} onSubmit={create}>
+        <div className="section-heading">
+          <h2 id="program-builder-title">Créer un programme</h2>
+          <button type="button" className="icon-button" aria-label="Fermer" onClick={onClose}><X size={19} /></button>
+        </div>
+        <section className="program-builder-types">
+          <h3>Type d’entraînement</h3>
+          <div className="program-type-options">{customProgramTypes.slice(0, 3).map(renderTypeButton)}</div>
+          <h4>Autre / Populaire</h4>
+          <div className="program-type-options other-types">{customProgramTypes.slice(3).map(renderTypeButton)}</div>
+        </section>
+        <label className="program-builder-name">Nom du programme (facultatif)
+          <input value={name} onChange={(event) => setName(event.target.value)} maxLength={70} placeholder={`Mon programme ${type.label}`} />
+        </label>
+        <section>
+          <div className="section-heading">
+            <h3>Exercices</h3>
+            <small className="muted">{selectedExercises.length} sélectionné(s)</small>
+          </div>
+          <label className="search-field"><Search size={17} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Rechercher un exercice" /></label>
+          <div className="program-builder-exercises">
+            {orderedExercises.map(({ exercise, recommended }) => {
+              const selected = selectedNames.has(exercise.name);
+              return (
+                <div className={`program-builder-exercise-row ${selected ? 'selected' : ''}`} key={exercise.name}>
+                  <span className={`exercise-icon ${exercise.muscle_group === 'Étirement' ? 'stretch-icon' : ''}`}><Dumbbell size={17} /></span>
+                  <span className="exercise-info"><b>{exercise.name}</b><small>{exercise.muscle_group}</small></span>
+                  {recommended && <span className="program-recommended-badge">Recommandé</span>}
+                  <button type="button" className="icon-button accent-icon" aria-label={selected ? `Retirer ${exercise.name}` : `Ajouter ${exercise.name}`} onClick={() => toggleExercise(exercise)}>
+                    {selected ? <Check size={18} /> : <Plus size={18} />}
+                  </button>
+                </div>
+              );
+            })}
+            {!orderedExercises.length && <p className="muted">Aucun exercice ne correspond à la recherche.</p>}
+          </div>
+        </section>
+        {selectedExercises.length > 0 && <section className="program-builder-selected">
+          <h3>Réglages des exercices</h3>
+          {selectedExercises.map((exercise) => (
+            <div className="program-builder-picked" key={exercise.name}>
+              <div className="program-builder-picked-heading">
+                <span><b>{exercise.name}</b><small>{exercise.muscle_group}</small></span>
+                <button type="button" className="icon-button" aria-label={`Retirer ${exercise.name}`} onClick={() => toggleExercise(exercise)}><X size={17} /></button>
+              </div>
+              <div className="program-builder-config">
+                <label>Séries<input type="number" min="1" max="20" value={exercise.sets} onChange={(event) => updateExercise(exercise.name, 'sets', event.target.value)} /></label>
+                <label>Répétitions<input type="text" inputMode="numeric" value={exercise.reps} onChange={(event) => updateExercise(exercise.name, 'reps', event.target.value)} placeholder="ex. 8-12" /></label>
+                <label>Repos (s)<input type="number" min="0" max="900" value={exercise.rest_seconds} onChange={(event) => updateExercise(exercise.name, 'rest_seconds', event.target.value)} /></label>
+              </div>
+            </div>
+          ))}
+        </section>}
+        <ErrorMessage>{error}</ErrorMessage>
+        <div className="program-builder-actions">
+          <button type="button" className="button secondary" onClick={onClose}>Annuler</button>
+          <button type="submit" className="button primary">Enregistrer le programme</button>
+        </div>
+      </form>
     </div>
   );
 }
@@ -836,7 +1082,7 @@ function YouScreen() {
         supabase.from('follows').select('*', { count: 'exact', head: true }).eq('following_id', profile.id),
         supabase.from('follows').select('*', { count: 'exact', head: true }).eq('follower_id', profile.id),
         supabase.from('posts').select('id,photo_url,selfie_url,caption,created_at')
-          .eq('user_id', profile.id).not('photo_url', 'is', null)
+          .eq('user_id', profile.id).or('photo_url.not.is.null,selfie_url.not.is.null')
           .order('created_at', { ascending: false }).limit(100),
       ]);
       const queryError = workoutResult.error || followersResult.error || followingResult.error || postResult.error;
@@ -954,8 +1200,8 @@ function YouScreen() {
         {profileMediaTab === 'photos' && (profilePhotos.length
           ? <div className="photo-grid profile-photo-grid">{profilePhotos.map((post) => (
             <button type="button" className="profile-photo-tile" key={post.id} onClick={() => setSelectedPhoto(post)} aria-label="Agrandir la photo publiée">
-              <MediaImage src={post.photo_url} alt="Photo publiée" />
-              {post.selfie_url && <MediaImage className="profile-photo-selfie" src={post.selfie_url} alt="Selfie publié" />}
+              <MediaImage src={post.photo_url || post.selfie_url} alt="Photo publiée" />
+              {post.photo_url && post.selfie_url && <MediaImage className="profile-photo-selfie" src={post.selfie_url} alt="Selfie publié" />}
             </button>
           ))}</div>
           : <p className="muted">Aucune photo publiée pour l’instant.</p>)}
@@ -972,8 +1218,8 @@ function YouScreen() {
       {selectedPhoto && <div className="modal-backdrop profile-photo-modal" onClick={() => setSelectedPhoto(null)}>
         <div className="profile-photo-dialog" role="dialog" aria-modal="true" aria-label="Photo publiée" onClick={(event) => event.stopPropagation()}>
           <button type="button" className="icon-button profile-photo-close" aria-label="Fermer la photo" onClick={() => setSelectedPhoto(null)}><X size={20} /></button>
-          <MediaImage className="profile-photo-full" src={selectedPhoto.photo_url} alt="Photo publiée agrandie" />
-          {selectedPhoto.selfie_url && <MediaImage className="profile-photo-full-selfie" src={selectedPhoto.selfie_url} alt="Selfie publié" />}
+          <MediaImage className="profile-photo-full" src={selectedPhoto.photo_url || selectedPhoto.selfie_url} alt="Photo publiée agrandie" />
+          {selectedPhoto.photo_url && selectedPhoto.selfie_url && <MediaImage className="profile-photo-full-selfie" src={selectedPhoto.selfie_url} alt="Selfie publié" />}
           {selectedPhoto.caption && <p>{selectedPhoto.caption}</p>}
         </div>
       </div>}
@@ -1144,7 +1390,7 @@ function PublicProfileScreen() {
       <Card className="profile-card"><Avatar src={profile.avatar_url} name={profile.display_name} size={76} /><div className="profile-main"><h2>{profile.display_name}</h2><p className="muted">@{profile.username}</p><div className="profile-counts"><b>{counts.followers}</b> abonnés <b>{counts.following}</b> abonnements</div></div>{ownProfile.id !== id && <><button className={`button ${following ? 'secondary' : 'primary'}`} onClick={toggleFollow}>{following ? 'Abonné ✓' : 'Suivre'}</button><Link className="button secondary" to={`/inbox/${id}`} aria-label="Envoyer un message"><MessageSquare size={17} /> Message</Link></>}</Card>
       <div className="tabs">{['Activités', 'Photos', 'Stats'].map((item) => <button key={item} className={tab === item ? 'active' : ''} onClick={() => setTab(item)}>{item}</button>)}</div>
       {tab === 'Activités' && <>{posts.map((post) => <PostCard key={post.id} post={post} showActions={false} />)}{workouts.map((workout) => <Card className="workout-history" key={workout.id}><Dumbbell size={18} /><div><b>{workout.title}</b><small>{workout.duration_min || 0} min · {new Date(workout.created_at).toLocaleDateString('fr-FR')}</small></div></Card>)}</>}
-      {tab === 'Photos' && <div className="photo-grid">{posts.filter((post) => post.photo_url).map((post) => <MediaImage key={post.id} src={post.photo_url} alt="" />)}</div>}
+      {tab === 'Photos' && <div className="photo-grid">{posts.filter((post) => post.photo_url || post.selfie_url).map((post) => <MediaImage key={post.id} src={post.photo_url || post.selfie_url} alt="" />)}</div>}
       {tab === 'Stats' && <Card><div className="stat-grid"><Stat label="Séances" value={workouts.length} icon={<Dumbbell />} /><Stat label="Bench" value={`${profile.bench_1rm || 0} lbs`} icon={<Activity />} /><Stat label="Deadlift" value={`${profile.deadlift_1rm || 0} lbs`} icon={<Activity />} /><Stat label="Squat" value={`${profile.squat_1rm || 0} lbs`} icon={<Activity />} /></div><StrengthChart points={points} /><ErrorMessage>{chartError}</ErrorMessage></Card>}
       {error && <ErrorMessage>{error}</ErrorMessage>}
     </div>
@@ -1236,21 +1482,33 @@ function CreatePostScreen() {
   };
   const publish = async (event) => {
     event.preventDefault();
-    if (!photo && !caption.trim()) {
+    if (!photo && !selfie && !caption.trim()) {
       setError('Ajoutez une photo ou une légende pour publier.');
+      return;
+    }
+    const userId = asUuidOrNull(profile?.id);
+    if (!userId) {
+      setError('Votre session ne contient pas un identifiant de compte valide.');
       return;
     }
     setBusy(true);
     setError('');
     try {
       const extensionFor = (file) => file.type === 'image/png' ? 'png' : file.type === 'image/webp' ? 'webp' : 'jpg';
-      const photoUrl = photo ? await uploadMedia(photo, 'posts', profile.id, extensionFor(photo)) : null;
-      const selfieUrl = photo && selfie ? await uploadMedia(selfie, 'selfies', profile.id, extensionFor(selfie)) : null;
+      const uploadPostImage = async (file, folder, label) => {
+        try {
+          return await uploadMedia(file, folder, userId, extensionFor(file));
+        } catch (uploadError) {
+          throw new Error(`Échec du téléversement (${label}) : ${blankError(uploadError)}`);
+        }
+      };
+      const photoPath = photo ? await uploadPostImage(photo, 'posts', 'photo') : null;
+      const selfiePath = selfie ? await uploadPostImage(selfie, 'selfies', 'selfie') : null;
       const { data: insertedPost, error: insertError } = await supabase.from('posts').insert({
-        user_id: profile.id,
+        user_id: userId,
         caption: caption.trim() || null,
-        photo_url: photoUrl,
-        selfie_url: selfieUrl,
+        photo_url: photoPath,
+        selfie_url: selfiePath,
         activity_type: 'workout',
       }).select('id').single();
       if (insertError) throw insertError;
@@ -1289,7 +1547,7 @@ function CreatePostScreen() {
         </div>
         <label>Légende<textarea value={caption} onChange={(event) => setCaption(event.target.value)} placeholder="Comment s’est passée votre séance ?" maxLength={1000} /></label>
         <ErrorMessage>{error}</ErrorMessage>
-        <button className="button primary wide" disabled={busy || (!photo && !caption.trim())}>{busy ? 'Publication…' : 'Partager'}</button>
+        <button className="button primary wide" disabled={busy || (!photo && !selfie && !caption.trim())}>{busy ? 'Publication…' : 'Partager'}</button>
       </form></Card>
     </div>
   );
