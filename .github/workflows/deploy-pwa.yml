@@ -35,9 +35,9 @@ jobs:
       - name: Build PWA
         working-directory: pwa
         run: npm run build
-      - name: Add GitHub Pages SPA fallback
+      - name: Verify GitHub Pages SPA fallback
         working-directory: pwa
-        run: cp dist/index.html dist/404.html
+        run: test -s dist/404.html
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
         with:

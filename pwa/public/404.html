@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Redirection Axia</title>
+  </head>
+  <body>
+    <script>
+      (function () {
+        var basePath = '/GymApp/';
+        var basePrefix = basePath.replace(/\/+$/, '');
+        var pathname = window.location.pathname;
+        var relativePath = pathname === basePrefix
+          ? ''
+          : pathname.indexOf(basePath) === 0
+            ? pathname.slice(basePath.length)
+            : '';
+        var decodedPath;
+        var safe = false;
+
+        try {
+          decodedPath = decodeURIComponent(relativePath);
+          safe = Boolean(relativePath)
+            && relativePath.charAt(0) !== '/'
+            && relativePath.indexOf('\\') === -1
+            && !/%5c/i.test(relativePath)
+            && decodedPath.charAt(0) !== '/'
+            && decodedPath.indexOf('\\') === -1
+            && !/^[a-z][a-z\d+.-]*:/i.test(decodedPath)
+            && !decodedPath.split('/').some(function (segment) {
+              return segment === '.' || segment === '..';
+            });
+        } catch (error) {
+          console.error('La route demandée ne peut pas être validée.', error);
+        }
+
+        if (safe) {
+          try {
+            sessionStorage.setItem('axia-spa-route', relativePath + window.location.search + window.location.hash);
+          } catch (error) {
+            console.error('Impossible de mémoriser la route demandée.', error);
+          }
+        }
+
+        window.location.replace(basePath);
+      })();
+    </script>
+  </body>
+</html>
