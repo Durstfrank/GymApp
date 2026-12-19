@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, NavLink as RouterNavLink, Navigate, Outlet, Route, Routes, useLocation, useNavigate, useParams } from 'react-router-dom';
+import { DndContext, KeyboardSensor, PointerSensor, closestCenter, useSensor, useSensors } from '@dnd-kit/core';
+import { SortableContext, arrayMove, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
+import { CSS } from '@dnd-kit/utilities';
 import {
   Activity, ArrowLeft, ArrowUpRight, Bell, Camera, Check, ChevronDown, ChevronRight, CircleHelp,
   Clock3, Dumbbell, Flame, Folder, FolderPlus, Grid3x3, Heart, ImagePlus, LogOut, MapPin,
-  MessageCircle, MessageSquare, MoreHorizontal, Pencil, Plus, Search, Send, Settings, Share2,
+  GripVertical, MessageCircle, MessageSquare, MoreHorizontal, Pencil, Plus, Search, Send, Settings, Share2,
   Shield, Sparkles, Timer, Trash2, UserPlus, Users, X, Zap, BarChart3, Play, RefreshCw, Trophy,
 } from 'lucide-react';
 import { supabase } from './lib/supabase';
@@ -15,6 +18,14 @@ import { exerciseCatalog, muscleGroups } from './lib/catalog';
 import { programs } from './data/programs';
 
 const blankError = (error) => error?.message || 'Une erreur est survenue.';
+const exerciseFamilies = {
+  Push: ['Pectoraux', 'Triceps', 'Épaules'],
+  Pull: ['Dos', 'Biceps', 'Épaules'],
+  Legs: ['Jambes', 'Fessiers', 'Mollets'],
+  Core: ['Abdos'],
+  'Étirement / Mobilité': ['Étirement'],
+  Cardio: ['Cardio'],
+};
 const customProgramsStorageKey = (userId) => `axia-custom-programs:${userId}`;
 const customProgramCategoriesStorageKey = (userId) => `axia-program-categories:${userId}`;
 const customProgramTypes = [
@@ -195,6 +206,7 @@ function App() {
           <Route path="workout" element={<WorkoutSessionScreen />} />
           <Route path="me" element={<YouScreen />} />
           <Route path="u/:id" element={<PublicProfileScreen />} />
+          <Route path="post/:postId" element={<PostScreen />} />
           <Route path="comments/:postId" element={<CommentsScreen />} />
           <Route path="create-post" element={<CreatePostScreen />} />
           <Route path="create-story" element={<CreateStoryScreen />} />
@@ -205,6 +217,7 @@ function App() {
           <Route path="challenges" element={<ChallengesScreen />} />
           <Route path="contacts" element={<ContactsScreen />} />
           <Route path="inbox" element={<ConversationsScreen />} />
+          <Route path="group/:conversationId" element={<GroupConversationScreen />} />
           <Route path="inbox/:userId" element={<ConversationThreadScreen />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Route>
@@ -308,10 +321,14 @@ function Layout() {
   const navigate = useNavigate();
   const location = useLocation();
   const [unread, setUnread] = useState(0);
+  const [unreadMessages, setUnreadMessages] = useState(0);
   const pullStartY = useRef(0);
+  const pullStartX = useRef(0);
   const pullTracking = useRef(false);
+  const pullDistanceRef = useRef(0);
   const [pullDistance, setPullDistance] = useState(0);
   const [pullRefreshing, setPullRefreshing] = useState(false);
+  const [pullError, setPullError] = useState('');
   const pullThreshold = 88;
   const isPullableRoute = location.pathname === '/'
     || location.pathname === '/train'
@@ -321,31 +338,54 @@ function Layout() {
   const handleTouchStart = (event) => {
     if (!isPullableRoute || pullRefreshing || window.scrollY > 1 || event.touches.length !== 1) return;
     pullStartY.current = event.touches[0].clientY;
+    pullStartX.current = event.touches[0].clientX;
+    pullDistanceRef.current = 0;
     pullTracking.current = true;
   };
   const handleTouchMove = (event) => {
     if (!pullTracking.current || pullRefreshing) return;
     const distance = event.touches[0].clientY - pullStartY.current;
-    if (distance <= 0) {
+    if (Math.abs(event.touches[0].clientX - pullStartX.current) > Math.max(12, Math.abs(distance))) {
+      pullTracking.current = false;
+      pullDistanceRef.current = 0;
       setPullDistance(0);
       return;
     }
-    setPullDistance(Math.min(112, distance * 0.55));
+    if (distance <= 0) {
+      pullDistanceRef.current = 0;
+      setPullDistance(0);
+      return;
+    }
+    pullDistanceRef.current = Math.min(112, distance);
+    setPullDistance(pullDistanceRef.current);
   };
-  const handleTouchEnd = () => {
+  const handleTouchEnd = async () => {
     if (!pullTracking.current) return;
     pullTracking.current = false;
-    if (pullDistance >= pullThreshold && isPullableRoute) {
+    if (pullDistanceRef.current >= pullThreshold && isPullableRoute) {
       setPullRefreshing(true);
       setPullDistance(pullThreshold);
-      window.dispatchEvent(new CustomEvent('axia:pull-refresh', { detail: { pathname: location.pathname } }));
-      window.setTimeout(() => {
+      setPullError('');
+      const tasks = [];
+      window.dispatchEvent(new CustomEvent('axia:pull-refresh', { detail: { tasks } }));
+      try {
+        const results = await Promise.allSettled(tasks);
+        const failed = results.find((result) => result.status === 'rejected');
+        if (failed) throw failed.reason;
+      } catch (error) {
+        setPullError(`Actualisation impossible : ${blankError(error)}`);
+      } finally {
         setPullRefreshing(false);
         setPullDistance(0);
-      }, 850);
+      }
     } else {
       setPullDistance(0);
     }
+  };
+  const handleTouchCancel = () => {
+    pullTracking.current = false;
+    pullDistanceRef.current = 0;
+    setPullDistance(0);
   };
   useEffect(() => {
     if (!profile?.id) return;
@@ -353,6 +393,36 @@ function Layout() {
       .eq('user_id', profile.id).eq('read', false)
       .then(({ count, error }) => { if (!error) setUnread(count || 0); });
   }, [profile?.id]);
+  useEffect(() => {
+    if (!profile?.id) return undefined;
+    let active = true;
+    const loadUnread = async () => {
+      const { count, error } = await supabase.from('messages').select('id', { count: 'exact', head: true })
+        .eq('recipient_id', profile.id).is('read_at', null);
+      if (error) {
+        if (active) setPullError(`Messages non lus : ${blankError(error)}`);
+      } else if (active) setUnreadMessages(count || 0);
+    };
+    loadUnread();
+    const timer = window.setInterval(loadUnread, 15000);
+    window.addEventListener('axia:messages-read', loadUnread);
+    return () => { active = false; window.clearInterval(timer); window.removeEventListener('axia:messages-read', loadUnread); };
+  }, [profile?.id]);
+  useEffect(() => {
+    if (!profile?.id) return undefined;
+    const updatePresence = async () => {
+      const { error } = await supabase.from('user_presence').upsert({
+        user_id: profile.id,
+        status: document.hidden ? 'offline' : location.pathname === '/workout' ? 'workout' : 'online',
+        last_seen: new Date().toISOString(),
+      });
+      if (error) setPullError(`Statut de présence : ${blankError(error)}`);
+    };
+    updatePresence();
+    const timer = window.setInterval(updatePresence, 30000);
+    document.addEventListener('visibilitychange', updatePresence);
+    return () => { window.clearInterval(timer); document.removeEventListener('visibilitychange', updatePresence); };
+  }, [profile?.id, location.pathname]);
 
   return (
     <>
@@ -373,11 +443,11 @@ function Layout() {
       {isPullableRoute && <div className={`pull-refresh-indicator ${pullDistance > 0 || pullRefreshing ? 'visible' : ''} ${pullDistance >= pullThreshold ? 'ready' : ''}`} style={{ transform: `translate(-50%, ${pullRefreshing ? 76 : Math.max(0, pullDistance - 36)}px)` }} aria-live="polite">
         {pullRefreshing ? <RefreshCw className="pull-spinner" size={21} /> : <RefreshCw style={{ transform: `rotate(${pullDistance * 3}deg)` }} size={21} />}
       </div>}
-      <main className="content" onTouchStart={handleTouchStart} onTouchMove={handleTouchMove} onTouchEnd={handleTouchEnd} onTouchCancel={handleTouchEnd}><RoutesOutlet /></main>
+      <main className="content" onTouchStart={handleTouchStart} onTouchMove={handleTouchMove} onTouchEnd={handleTouchEnd} onTouchCancel={handleTouchCancel}><ErrorMessage>{pullError}</ErrorMessage><RoutesOutlet /></main>
       <nav className="bottom-nav">
         <NavLink to="/" icon={<Activity />} label="Accueil" />
         <NavLink to="/train" icon={<Dumbbell />} label="Train" />
-        <NavLink to="/inbox" icon={<MessageCircle />} label="Messages" />
+        <NavLink to="/inbox" icon={<span className="nav-message-icon"><MessageCircle />{unreadMessages > 0 && <span className="message-count">{unreadMessages > 9 ? '9+' : unreadMessages}</span>}</span>} label="Messages" />
         <NavLink to="/me" icon={<Avatar src={profile?.avatar_url} name={profile?.display_name} size={29} />} label="Vous" />
       </nav>
     </>
@@ -408,18 +478,41 @@ function Empty({ children }) {
   return <div className="empty"><CircleHelp size={25} /><p>{children}</p></div>;
 }
 
+function LoadingSkeleton() {
+  return <div className="skeleton-list" role="status" aria-label="Chargement"><div className="skeleton skeleton-heading" /><div className="skeleton skeleton-card" /><div className="skeleton skeleton-card" /></div>;
+}
+
+function SortableExercises({ items, onChange, children }) {
+  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }));
+  const ids = items.map((item) => item.name);
+  return <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={({ active, over }) => {
+    if (over && active.id !== over.id) onChange((current) => arrayMove(current, ids.indexOf(active.id), ids.indexOf(over.id)));
+  }}><SortableContext items={ids} strategy={verticalListSortingStrategy}>{items.map((item, index) => (
+    <SortableExercise key={item.name} id={item.name}>{children(item, index)}</SortableExercise>
+  ))}</SortableContext></DndContext>;
+}
+
+function SortableExercise({ id, children }) {
+  const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition } = useSortable({ id });
+  return <div ref={setNodeRef} className="sortable-exercise" style={{ transform: CSS.Transform.toString(transform), transition }}>
+    <button type="button" ref={setActivatorNodeRef} className="drag-handle" aria-label={`Déplacer ${id}`} {...attributes} {...listeners}><GripVertical size={19} /></button>
+    <div className="sortable-content">{children}</div>
+  </div>;
+}
+
 function StoryBar() {
   const navigate = useNavigate();
   const profile = useAuthStore((state) => state.profile);
   const [stories, setStories] = useState([]);
+  const [error, setError] = useState('');
   const loadStories = useCallback(async () => {
-    let active = true;
     const { data, error } = await supabase.from('stories').select('id,user_id,media_url,created_at,expires_at')
       .gt('expires_at', new Date().toISOString()).order('created_at', { ascending: false }).limit(200);
-    if (error || !active) return;
+    if (error) throw error;
     const ids = [...new Set((data || []).map((story) => story.user_id))];
     const profiles = ids.length ? await supabase.from('profiles').select('id,display_name,username,avatar_url').in('id', ids) : { data: [] };
-    if (profiles.error || !active) return;
+    if (profiles.error) throw profiles.error;
     const byId = new Map((profiles.data || []).map((item) => [item.id, item]));
     const grouped = new Map();
     (data || []).forEach((story) => {
@@ -430,14 +523,15 @@ function StoryBar() {
     setStories([...grouped].map(([userId, userStories]) => ({ userId, profile: byId.get(userId), stories: userStories })).filter((group) => group.profile));
   }, []);
   useEffect(() => {
-    loadStories();
-    const refresh = () => loadStories();
+    loadStories().catch((loadError) => setError(blankError(loadError)));
+    const refresh = (event) => event.detail.tasks.push(loadStories());
     window.addEventListener('axia:pull-refresh', refresh);
     return () => window.removeEventListener('axia:pull-refresh', refresh);
   }, [loadStories]);
 
   return (
     <div className="story-bar">
+      {error && <ErrorMessage>{error}</ErrorMessage>}
       {(() => {
         const ownStory = stories.find((group) => group.userId === profile?.id);
         return (
@@ -520,17 +614,15 @@ function FeedScreen() {
     return () => { active = false; };
   }, [load, location.key]);
   useEffect(() => {
-    const refresh = () => {
+    const refresh = (event) => {
       setLoading(true);
       setError('');
-      load().then((items) => {
+      event.detail.tasks.push(load().then(async (items) => {
         setPosts(items);
-        supabase.from('likes').select('post_id').eq('user_id', profile.id)
-          .then(({ data, error: likeError }) => {
-            if (!likeError) setLikes(new Set((data || []).map((row) => row.post_id)));
-          });
-      }).catch((loadError) => setError(blankError(loadError)))
-        .finally(() => setLoading(false));
+        const { data, error: likeError } = await supabase.from('likes').select('post_id').eq('user_id', profile.id);
+        if (likeError) throw likeError;
+        setLikes(new Set((data || []).map((row) => row.post_id)));
+      }).finally(() => setLoading(false)));
     };
     window.addEventListener('axia:pull-refresh', refresh);
     return () => window.removeEventListener('axia:pull-refresh', refresh);
@@ -569,7 +661,14 @@ function FeedScreen() {
       : await supabase.from('likes').insert({ user_id: profile.id, post_id: post.id });
     if (result.error) {
       setError(result.error.message);
-      load().then(setPosts).catch((loadError) => setError(blankError(loadError)));
+      setLikes((current) => {
+        const next = new Set(current);
+        if (wasLiked) next.add(post.id);
+        else next.delete(post.id);
+        return next;
+      });
+      setPosts((current) => current.map((item) => item.id === post.id
+        ? { ...item, likes_count: Math.max(0, Number(item.likes_count || 0) + (wasLiked ? 1 : -1)) } : item));
     }
   };
   const deletePost = async (post) => {
@@ -587,7 +686,7 @@ function FeedScreen() {
         <label className="search-field"><Search size={19} /><input ref={searchRef} value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Rechercher des personnes" /></label>
         {results.length > 0 && <Card className="search-results">{results.map((person) => <Link key={person.id} to={`/u/${person.id}`}><Avatar src={person.avatar_url} name={person.display_name} size={34} /><span><b>{person.display_name || person.username}</b><small>@{person.username}</small></span><ChevronRight size={17} /></Link>)}</Card>}
         {error && <ErrorMessage>{error}</ErrorMessage>}
-        {loading ? <Card>Chargement du fil…</Card> : posts.length ? posts.map((post) => (
+        {loading ? <LoadingSkeleton /> : posts.length ? posts.map((post) => (
           <PostCard key={post.id} post={post} liked={likes.has(post.id)} onLike={() => toggleLike(post)} currentUserId={profile.id} onDelete={deletePost} />
         )) : <Empty>Aucune publication pour le moment.</Empty>}
       </section>
@@ -601,10 +700,20 @@ function FeedScreen() {
 
 function PostCard({ post, liked, onLike, showActions = true, currentUserId, onDelete }) {
   const [error, setError] = useState('');
+  const [heartAnimation, setHeartAnimation] = useState(0);
+  const lastTap = useRef(0);
+  const lastDoubleTap = useRef(0);
+  const likePhoto = () => {
+    if (!showActions || Date.now() - lastDoubleTap.current < 400) return;
+    lastDoubleTap.current = Date.now();
+    setHeartAnimation((value) => value + 1);
+    if (!liked) onLike();
+  };
   const share = async () => {
     try {
-      if (navigator.share) await navigator.share({ title: 'Axia', text: post.caption || 'Ma séance sur Axia', url: window.location.href });
-      else await navigator.clipboard.writeText(window.location.href);
+      const url = `${window.location.origin}${import.meta.env.BASE_URL}post/${post.id}`;
+      if (navigator.share) await navigator.share({ title: 'Axia', text: post.caption || 'Ma séance sur Axia', url });
+      else await navigator.clipboard.writeText(url);
     } catch (shareError) {
       if (shareError.name !== 'AbortError') setError(blankError(shareError));
     }
@@ -615,9 +724,14 @@ function PostCard({ post, liked, onLike, showActions = true, currentUserId, onDe
         <Link to={`/u/${post.user_id}`} className="identity"><Avatar src={post.avatar_url} name={post.display_name || post.username} /><span><b>{post.display_name || post.username || 'Athlète'}</b><small>@{post.username} · {timeAgo(post.created_at)}</small></span></Link>
         <PostOptions post={post} currentUserId={currentUserId} onDelete={onDelete} />
       </header>
-      {(post.photo_url || post.selfie_url) && <div className="post-photo-wrap">
+      {(post.photo_url || post.selfie_url) && <div className="post-photo-wrap" onDoubleClick={likePhoto} onTouchEnd={() => {
+        const now = Date.now();
+        if (now - lastTap.current < 300) likePhoto();
+        lastTap.current = now;
+      }}>
         <MediaImage className="post-photo" src={post.photo_url || post.selfie_url} alt="Publication Axia" />
         {post.photo_url && post.selfie_url && <MediaImage className="post-selfie" src={post.selfie_url} alt="Selfie de séance" />}
+        {heartAnimation > 0 && <Heart key={heartAnimation} className="post-like-animation" fill="white" size={76} />}
       </div>}
       {post.caption && <p className="post-caption"><b>{post.username}</b> {post.caption}</p>}
       {post.music_title && <p className="post-meta">♫ {post.music_title}{post.music_artist ? ` — ${post.music_artist}` : ''}</p>}
@@ -636,18 +750,32 @@ function PostCard({ post, liked, onLike, showActions = true, currentUserId, onDe
 function PostOptions({ post, currentUserId, onDelete }) {
   const [open, setOpen] = useState(false);
   const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
   const canDelete = post.user_id === currentUserId && Boolean(onDelete);
   const copyLink = async () => {
     try {
       if (!navigator.clipboard?.writeText) throw new Error('Le navigateur ne permet pas de copier ce lien.');
-      const url = new URL(window.location.href);
-      url.hash = `post-${post.id}`;
-      await navigator.clipboard.writeText(url.toString());
+      await navigator.clipboard.writeText(`${window.location.origin}${import.meta.env.BASE_URL}post/${post.id}`);
       setOpen(false);
       setError('');
+      setNotice('Lien copié');
+      window.setTimeout(() => setNotice(''), 2500);
     } catch (copyError) {
       setError(blankError(copyError));
+    }
+  };
+  const share = async () => {
+    try {
+      const url = `${window.location.origin}${import.meta.env.BASE_URL}post/${post.id}`;
+      if (navigator.share) {
+        await navigator.share({ title: 'Axia', text: post.caption || 'Publication Axia', url });
+        setOpen(false);
+      } else {
+        await copyLink();
+      }
+    } catch (shareError) {
+      if (shareError.name !== 'AbortError') setError(blankError(shareError));
     }
   };
   const deletePost = async () => {
@@ -670,11 +798,35 @@ function PostOptions({ post, currentUserId, onDelete }) {
       </button>
       {open && <div className="post-menu" role="menu">
         <button type="button" role="menuitem" disabled={busy} onClick={copyLink}>Copier le lien</button>
+        <button type="button" role="menuitem" disabled={busy} onClick={share}>Partager</button>
         {canDelete && <button type="button" role="menuitem" className="destructive-action" disabled={busy} onClick={deletePost}><Trash2 size={15} /> Supprimer</button>}
         <ErrorMessage>{error}</ErrorMessage>
       </div>}
+      {notice && <span className="copy-notice" role="status">{notice}</span>}
     </div>
   );
+}
+
+function PostScreen() {
+  const { postId } = useParams();
+  const profile = useAuthStore((state) => state.profile);
+  const [post, setPost] = useState(null);
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(true);
+  useEffect(() => {
+    let active = true;
+    const loadPost = async () => {
+      const { data, error: postError } = await supabase.from('posts').select('*').eq('id', postId).maybeSingle();
+      if (postError) throw postError;
+      if (!data) throw new Error('Publication introuvable.');
+      const { data: author, error: authorError } = await supabase.from('profiles').select('display_name,username,avatar_url').eq('id', data.user_id).maybeSingle();
+      if (authorError) throw authorError;
+      if (active) setPost({ ...data, ...author });
+    };
+    loadPost().catch((loadError) => { if (active) setError(blankError(loadError)); }).finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [postId]);
+  return <div className="page-stack"><PageTitle>Publication</PageTitle>{loading ? <Card>Chargement…</Card> : post ? <PostCard post={post} showActions={false} currentUserId={profile.id} /> : <ErrorMessage>{error}</ErrorMessage>}</div>;
 }
 
 function OneRmSummary() {
@@ -769,46 +921,45 @@ function TrainScreen() {
   const refreshProfile = useAuthStore((state) => state.refreshProfile);
   const [query, setQuery] = useState('');
   const [group, setGroup] = useState('Tout');
+  const [preferredMuscle, setPreferredMuscle] = useState('');
   const [exercises, setExercises] = useState(exerciseCatalog);
   const [selectedProgramId, setSelectedProgramId] = useState(null);
   const [customPrograms, setCustomPrograms] = useState(() => readCustomPrograms(profile.id));
   const [categories, setCategories] = useState(() => readCustomProgramCategories(profile.id));
   const [selectedCategoryId, setSelectedCategoryId] = useState(null);
   const [showProgramActions, setShowProgramActions] = useState(false);
-  const [showProgramBuilder, setShowProgramBuilder] = useState(false);
+  const [showProgramBuilder, setShowProgramBuilder] = useState(null);
   const [categoryDialog, setCategoryDialog] = useState(null);
   const [error, setError] = useState('');
+  const [loading, setLoading] = useState(true);
   useEffect(() => {
     if (profile?.id) refreshProfile().catch((loadError) => setError(blankError(loadError)));
   }, [profile?.id, refreshProfile]);
   const loadExercises = useCallback(async () => {
-    supabase.from('exercises').select('id,name,muscle_group').order('name').limit(200)
-      .then((exerciseResult) => {
-        if (exerciseResult.error) setError(exerciseResult.error.message);
-        else if (exerciseResult.data?.length) {
-          const merged = new Map(exerciseCatalog.map((exercise) => [exercise.name.toLowerCase(), exercise]));
-          exerciseResult.data.forEach((exercise) => merged.set(exercise.name.toLowerCase(), exercise));
-          setExercises([...merged.values()]);
-        }
-      })
-      .catch((loadError) => setError(blankError(loadError)));
+    const exerciseResult = await supabase.from('exercises').select('id,name,muscle_group').order('name').limit(200);
+    if (exerciseResult.error) throw exerciseResult.error;
+    const merged = new Map(exerciseCatalog.map((exercise) => [exercise.name.toLowerCase(), exercise]));
+    (exerciseResult.data || []).forEach((exercise) => merged.set(exercise.name.toLowerCase(), exercise));
+    setExercises([...merged.values()]);
   }, []);
   useEffect(() => {
-    loadExercises();
+    loadExercises().catch((loadError) => setError(blankError(loadError))).finally(() => setLoading(false));
   }, [loadExercises]);
   useEffect(() => {
-    const refresh = () => {
-      if (profile?.id) refreshProfile().catch((loadError) => setError(blankError(loadError)));
-      loadExercises();
+    const refresh = (event) => {
+      if (profile?.id) event.detail.tasks.push(refreshProfile());
+      event.detail.tasks.push(loadExercises());
+      setCustomPrograms(readCustomPrograms(profile.id));
+      setCategories(readCustomProgramCategories(profile.id));
     };
     window.addEventListener('axia:pull-refresh', refresh);
     return () => window.removeEventListener('axia:pull-refresh', refresh);
   }, [loadExercises, profile?.id, refreshProfile]);
 
   const filtered = useMemo(() => exercises.filter((item) => (
-    (group === 'Tout' || item.muscle_group?.toLowerCase() === group.toLowerCase())
+    (group === 'Tout' || exerciseFamilies[group]?.some((muscle) => muscle.toLowerCase() === item.muscle_group?.toLowerCase()))
     && item.name?.toLowerCase().includes(query.toLowerCase())
-  )), [exercises, group, query]);
+  )).sort((a, b) => Number(b.muscle_group === preferredMuscle) - Number(a.muscle_group === preferredMuscle)), [exercises, group, preferredMuscle, query]);
   const allPrograms = useMemo(() => [...customPrograms, ...programs], [customPrograms]);
   const visiblePrograms = useMemo(() => {
     if (selectedCategoryId === null) return allPrograms;
@@ -842,12 +993,14 @@ function TrainScreen() {
   };
   const saveCustomProgram = (program) => {
     try {
-      const nextPrograms = [program, ...customPrograms];
+      const nextPrograms = customPrograms.some((item) => item.id === program.id)
+        ? customPrograms.map((item) => item.id === program.id ? program : item)
+        : [program, ...customPrograms];
       localStorage.setItem(customProgramsStorageKey(profile.id), JSON.stringify(nextPrograms));
       setCustomPrograms(nextPrograms);
       setSelectedProgramId(program.id);
       setError('');
-      setShowProgramBuilder(false);
+      setShowProgramBuilder(null);
       return '';
     } catch (saveError) {
       return blankError(saveError);
@@ -921,6 +1074,7 @@ function TrainScreen() {
     !program.category_id || !categories.some((category) => category.id === program.category_id)
   )).length;
 
+  if (loading) return <LoadingSkeleton />;
   return (
     <div className="page-stack">
       <PageTitle detail="Programmes, exercices et progression">Entraînement</PageTitle>
@@ -931,7 +1085,7 @@ function TrainScreen() {
           <div className="program-create-wrap">
             <button type="button" className="button secondary program-create-button" aria-expanded={showProgramActions} onClick={() => setShowProgramActions((value) => !value)}><Plus size={16} /> Ajouter</button>
             {showProgramActions && <div className="program-create-menu" role="menu">
-              <button type="button" role="menuitem" onClick={() => { setShowProgramBuilder(true); setShowProgramActions(false); }}><Dumbbell size={16} /> Créer un programme</button>
+              <button type="button" role="menuitem" onClick={() => { setShowProgramBuilder({}); setShowProgramActions(false); }}><Dumbbell size={16} /> Créer un programme</button>
               <button type="button" role="menuitem" onClick={() => { setCategoryDialog({ category: null }); setShowProgramActions(false); }}><FolderPlus size={16} /> Créer un dossier</button>
             </div>}
           </div>
@@ -966,6 +1120,7 @@ function TrainScreen() {
                   {categories.map((category) => <option value={category.id} key={category.id}>{category.name}</option>)}
                 </select>
               </label>
+              <button type="button" className="icon-button" aria-label={`Modifier ${program.name}`} onClick={() => setShowProgramBuilder(program)}><Pencil size={17} /></button>
               <button type="button" className="icon-button destructive-icon" aria-label={`Supprimer ${program.name}`} onClick={() => deleteCustomProgram(program)}><Trash2 size={17} /></button>
             </div>}
             {selectedProgramId === program.id && <div className="program-session-list">
@@ -982,12 +1137,13 @@ function TrainScreen() {
         </div>
         {selectedCategoryId !== null && visiblePrograms.length === 0 && <Empty>Aucun programme dans ce dossier pour le moment.</Empty>}
       </Card>
-      {showProgramBuilder && <CreateProgramDialog exercises={exercises} categoryId={selectedCategoryId === '__uncategorized__' ? null : selectedCategoryId} onClose={() => setShowProgramBuilder(false)} onSave={saveCustomProgram} />}
+      {showProgramBuilder && <CreateProgramDialog program={showProgramBuilder} exercises={exercises} categoryId={selectedCategoryId === '__uncategorized__' ? null : selectedCategoryId} onClose={() => setShowProgramBuilder(null)} onSave={saveCustomProgram} />}
       {categoryDialog && <ProgramCategoryDialog category={categoryDialog.category} onClose={() => setCategoryDialog(null)} onSave={saveCategory} />}
       <Card>
         <div className="section-heading"><div><h2>Bibliothèque d’exercices</h2><p className="muted">{exerciseCatalog.length} mouvements prêts à suivre</p></div></div>
         <label className="search-field"><Search size={18} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Rechercher un exercice" /></label>
-        <div className="chip-row">{muscleGroups.map((item) => <button key={item} data-group={item} className={`chip ${group === item ? 'selected' : ''}`} onClick={() => setGroup(item)}>{item}</button>)}</div>
+        <div className="chip-row">{['Tout', ...Object.keys(exerciseFamilies)].map((item) => <button key={item} data-group={item} className={`chip ${group === item ? 'selected' : ''}`} onClick={() => { setGroup(item); setPreferredMuscle(''); }}>{item}</button>)}</div>
+        {exerciseFamilies[group]?.length > 1 && <div className="chip-row" aria-label="Muscle prioritaire">{exerciseFamilies[group].map((muscle) => <button key={muscle} className={`chip ${preferredMuscle === muscle ? 'selected' : ''}`} onClick={() => setPreferredMuscle((current) => current === muscle ? '' : muscle)}>{muscle}</button>)}</div>}
         <ErrorMessage>{error}</ErrorMessage>
         <div className="exercise-list">{filtered.map((item) => (
           <div className="exercise-row" key={`${item.id}-${item.name}`}>
@@ -1001,12 +1157,14 @@ function TrainScreen() {
   );
 }
 
-function CreateProgramDialog({ exercises, categoryId, onClose, onSave }) {
-  const [typeId, setTypeId] = useState('force');
-  const [name, setName] = useState('');
+function CreateProgramDialog({ program, exercises, categoryId, onClose, onSave }) {
+  const [typeId, setTypeId] = useState(() => customProgramTypes.find((item) => item.label === program.training_type)?.id || 'force');
+  const [name, setName] = useState(program.name || '');
   const [query, setQuery] = useState('');
-  const [selectedGroups, setSelectedGroups] = useState([]);
-  const [selectedExercises, setSelectedExercises] = useState([]);
+  const [selectedGroups, setSelectedGroups] = useState(program.muscle_groups || []);
+  const [selectedExercises, setSelectedExercises] = useState(() => (program.sessions?.[0]?.exercises || []).map((exercise) => ({
+    ...exercise, sets: String(exercise.sets), reps: String(exercise.rep_range || exercise.reps), rest_seconds: String(exercise.rest_seconds),
+  })));
   const [error, setError] = useState('');
   const type = customProgramTypes.find((item) => item.id === typeId) || customProgramTypes[0];
   const orderedExercises = useMemo(() => exercises
@@ -1083,12 +1241,13 @@ function CreateProgramDialog({ exercises, categoryId, onClose, onSave }) {
       });
     }
     const program = {
-      id: crypto.randomUUID(),
+      ...program,
+      id: program.id || crypto.randomUUID(),
       name: name.trim() || `Mon programme ${type.label} · ${new Date().toLocaleDateString('fr-CA')}`,
       description: `${type.label} · ${parsedExercises.length} exercices personnalisés`,
       training_type: type.label,
       muscle_groups: selectedGroups,
-      category_id: categoryId || null,
+      category_id: program.id ? program.category_id : categoryId || null,
       days_per_week: 3,
       is_custom: true,
       sessions: [{ name: 'Séance 1', duration_min: 45, exercises: parsedExercises }],
@@ -1113,7 +1272,7 @@ function CreateProgramDialog({ exercises, categoryId, onClose, onSave }) {
     <div className="modal-backdrop" onClick={onClose}>
       <form className="card program-builder-dialog" role="dialog" aria-modal="true" aria-labelledby="program-builder-title" onClick={(event) => event.stopPropagation()} onSubmit={create}>
         <div className="section-heading">
-          <h2 id="program-builder-title">Créer un programme</h2>
+          <h2 id="program-builder-title">{program.id ? 'Modifier le programme' : 'Créer un programme'}</h2>
           <button type="button" className="icon-button" aria-label="Fermer" onClick={onClose}><X size={19} /></button>
         </div>
         <section className="program-builder-types">
@@ -1170,7 +1329,7 @@ function CreateProgramDialog({ exercises, categoryId, onClose, onSave }) {
         </section>
         {selectedExercises.length > 0 && <section className="program-builder-selected">
           <h3>Réglages des exercices</h3>
-          {selectedExercises.map((exercise) => (
+          <SortableExercises items={selectedExercises} onChange={setSelectedExercises}>{(exercise) => (
             <div className="program-builder-picked" key={exercise.name}>
               <div className="program-builder-picked-heading">
                 <span><b>{exercise.name}</b><small>{exercise.muscle_group}</small></span>
@@ -1182,7 +1341,7 @@ function CreateProgramDialog({ exercises, categoryId, onClose, onSave }) {
                 <label>Repos (s)<input type="number" min="0" max="900" value={exercise.rest_seconds} onChange={(event) => updateExercise(exercise.name, 'rest_seconds', event.target.value)} /></label>
               </div>
             </div>
-          ))}
+          )}</SortableExercises>
         </section>}
         <ErrorMessage>{error}</ErrorMessage>
         <div className="program-builder-actions">
@@ -1262,9 +1421,9 @@ function WorkoutSessionScreen() {
       setError('Le profil connecté ne possède pas un identifiant valide.');
       return;
     }
-    const resolved = exercises.flatMap((exercise) => exercise.sets.map((set) => {
+    const resolved = exercises.flatMap((exercise, exerciseOrder) => exercise.sets.map((set) => {
       const weight = Number(set.weight) || suggestedWeight(exercise.name, profile, Number(set.reps) || 8);
-      return { exercise, set, weight };
+      return { exercise, exerciseOrder, set, weight };
     }).filter((row) => row.weight > 0 && Number(row.set.reps) > 0));
     if (!resolved.length) { setError('Ajoutez un exercice avec un 1RM configuré ou saisissez un poids.'); return; }
     setBusy(true);
@@ -1279,10 +1438,11 @@ function WorkoutSessionScreen() {
       if (workoutError) throw workoutError;
       workoutId = asUuidOrNull(workout?.id);
       if (!workoutId) throw new Error('Supabase a renvoyé un identifiant de séance invalide.');
-      const { error: setsError } = await supabase.from('workout_sets').insert(resolved.map(({ exercise, set, weight }) => ({
+      const { error: setsError } = await supabase.from('workout_sets').insert(resolved.map(({ exercise, exerciseOrder, set, weight }) => ({
         workout_id: workoutId,
         exercise_id: asUuidOrNull(exercise.id),
         exercise_name: exercise.name,
+        exercise_order: exerciseOrder,
         set_number: set.set_number,
         weight_kg: Number((weight / 2.2046226218).toFixed(2)),
         reps: Number(set.reps),
@@ -1302,7 +1462,7 @@ function WorkoutSessionScreen() {
     <div className="page-stack">
       <PageTitle detail={state?.plannedDuration ? `Durée cible : ${state.plannedDuration} min · ${state.programName}` : undefined} action={<span className="timer-badge"><Timer size={17} /> {elapsed}</span>}>{title}</PageTitle>
       <div className="info-banner"><Sparkles size={17} /> Les poids suggérés s’affichent selon vos 1RM et la formule Epley.</div>
-      {exercises.map((exercise, exerciseIndex) => (
+      <SortableExercises items={exercises} onChange={setExercises}>{(exercise, exerciseIndex) => (
         <Card key={`${exercise.id}-${exercise.name}-${exerciseIndex}`}>
           <div className="section-heading"><div><h2>{exercise.name}</h2><small className="exercise-rest">{exercise.sets.length} séries · repos {exercise.sets[0]?.rest_seconds || 90} s</small></div><button className="icon-button" aria-label="Retirer l’exercice" onClick={() => setExercises((current) => current.filter((_, index) => index !== exerciseIndex))}><X size={17} /></button></div>
           <div className="set-head"><span>Série</span><span>Poids (lbs)</span><span>Rép.</span><span /></div>
@@ -1312,7 +1472,7 @@ function WorkoutSessionScreen() {
           })}
           <button className="link-button" onClick={() => setExercises((current) => current.map((item, index) => index === exerciseIndex ? { ...item, sets: [...item.sets, { set_number: item.sets.length + 1, weight: '', reps: '8' }] } : item))}><Plus size={15} /> Ajouter une série</button>
         </Card>
-      ))}
+      )}</SortableExercises>
       <button className="button secondary wide" onClick={() => setShowLibrary(true)}><Plus size={17} /> Ajouter un exercice</button>
       <ErrorMessage>{error}</ErrorMessage>
       <button className="button primary wide" disabled={busy || !exercises.length} onClick={save}>{busy ? 'Enregistrement…' : 'Terminer et enregistrer'}</button>
@@ -1354,9 +1514,7 @@ function StrengthChart({ points }) {
 function useStrengthHistory(userId, profile) {
   const [points, setPoints] = useState([]);
   const [error, setError] = useState('');
-  useEffect(() => {
-    let active = true;
-    const load = async () => {
+  const load = useCallback(async () => {
       const { data, error: setsError } = await supabase.from('workout_sets')
         .select('exercise_name,weight_kg,reps,workout:workouts!inner(created_at,user_id)')
         .eq('workout.user_id', userId).order('created_at', { referencedTable: 'workouts', ascending: true }).limit(2000);
@@ -1384,11 +1542,15 @@ function useStrengthHistory(userId, profile) {
       if (!weeks[0].bench && Number(profile?.bench_1rm)) weeks[0].bench = Number(profile.bench_1rm);
       if (!weeks[0].deadlift && Number(profile?.deadlift_1rm)) weeks[0].deadlift = Number(profile.deadlift_1rm);
       if (!weeks[0].squat && Number(profile?.squat_1rm)) weeks[0].squat = Number(profile.squat_1rm);
-      if (active) setPoints(weeks);
-    };
-    load().catch((loadError) => { if (active) setError(blankError(loadError)); });
-    return () => { active = false; };
+      setPoints(weeks);
+      setError('');
   }, [profile?.bench_1rm, profile?.deadlift_1rm, profile?.squat_1rm, userId]);
+  useEffect(() => {
+    load().catch((loadError) => setError(blankError(loadError)));
+    const refresh = (event) => event.detail.tasks.push(load());
+    window.addEventListener('axia:pull-refresh', refresh);
+    return () => window.removeEventListener('axia:pull-refresh', refresh);
+  }, [load]);
   return { points, error };
 }
 
@@ -1406,6 +1568,8 @@ function YouScreen() {
   const [following, setFollowing] = useState(0);
   const [error, setError] = useState('');
   const [avatarBusy, setAvatarBusy] = useState(false);
+  const [bmiOpen, setBmiOpen] = useState(false);
+  const [loading, setLoading] = useState(true);
   const { points, error: chartError } = useStrengthHistory(profile.id, profile);
   const loadProfileData = useCallback(async () => {
     const [workoutResult, followersResult, followingResult, postResult] = await Promise.all([
@@ -1433,13 +1597,12 @@ function YouScreen() {
     setFollowing(followingResult.count || 0);
   }, [profile.id]);
   useEffect(() => {
-    loadProfileData().catch((loadError) => setError(blankError(loadError)));
+    loadProfileData().catch((loadError) => setError(blankError(loadError))).finally(() => setLoading(false));
   }, [loadProfileData]);
   useEffect(() => {
-    const refresh = () => {
+    const refresh = (event) => {
       setError('');
-      loadProfileData().catch((loadError) => setError(blankError(loadError)));
-      refreshProfile().catch((loadError) => setError(blankError(loadError)));
+      event.detail.tasks.push(loadProfileData(), refreshProfile());
     };
     window.addEventListener('axia:pull-refresh', refresh);
     return () => window.removeEventListener('axia:pull-refresh', refresh);
@@ -1505,6 +1668,7 @@ function YouScreen() {
     }
     return count;
   })();
+  if (loading) return <LoadingSkeleton />;
   return (
     <div className="page-stack">
       <PageTitle action={<Link className="icon-button" to="/integrations" aria-label="Réglages"><Settings size={19} /></Link>}>Profil</PageTitle>
@@ -1534,7 +1698,8 @@ function YouScreen() {
           <button className="button primary" disabled={busy} onClick={saveProfile}>{busy ? 'Enregistrement…' : 'Enregistrer'}</button>
         </div>
       </Card>}
-      <div className="stat-grid"><Stat label="Séances" value={workouts.length} icon={<Dumbbell />} /><Stat label="Temps" value={`${Math.floor(totalMinutes / 60)} h`} icon={<Clock3 />} /><Stat label="Volume" value={`${volume.toLocaleString('fr-CA')} lbs`} icon={<BarChart3 />} /><Stat label="Streak" value={`${streak} j`} icon={<Flame />} /></div>
+      <div className="stat-grid"><Stat label="Séances" value={workouts.length} icon={<Dumbbell />} /><Stat label="Temps" value={`${Math.floor(totalMinutes / 60)} h`} icon={<Clock3 />} /><Stat label="Volume" value={`${volume.toLocaleString('fr-CA')} lbs`} icon={<BarChart3 />} /><button type="button" className="card stat-card bmi-card" onClick={() => setBmiOpen(true)}><Activity size={18} /><b style={{ color: bmiColor(profile.bmi) }}>{profile.bmi == null ? '—' : Number(profile.bmi).toFixed(1)}</b><small>IMC</small></button></div>
+      {bmiOpen && <BmiDialog profile={profile} onClose={() => setBmiOpen(false)} refreshProfile={refreshProfile} />}
       <Card><div className="section-heading"><div><h2>Progression de force</h2><p className="muted">Estimation 1RM par semaine · lbs</p></div></div><StrengthChart points={points} /><ErrorMessage>{chartError}</ErrorMessage></Card>
       <Card className="profile-media-section">
         <div className="profile-media-tabs" role="tablist" aria-label="Publications du profil">
@@ -1690,6 +1855,52 @@ function Stat({ label, value, icon }) {
   return <Card className="stat-card"><span>{icon}</span><b>{value}</b><small>{label}</small></Card>;
 }
 
+function bmiColor(value) {
+  if (value == null) return 'inherit';
+  return value < 18.5 ? '#3B82F6' : value < 25 ? '#22C55E' : value < 30 ? '#EF4444' : '#DC2626';
+}
+
+function BmiDialog({ profile, onClose, refreshProfile }) {
+  const [weight, setWeight] = useState(profile.weight_kg ?? '');
+  const [height, setHeight] = useState(profile.height_cm ?? '');
+  const [unit, setUnit] = useState('kg');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const save = async (event) => {
+    event.preventDefault();
+    const kg = Number(weight) / (unit === 'lbs' ? 2.2046226218 : 1);
+    const cm = Number(height);
+    if (!Number.isFinite(kg) || kg <= 0 || !Number.isFinite(cm) || cm <= 0) {
+      setError('Saisissez un poids et une taille valides.');
+      return;
+    }
+    setBusy(true);
+    setError('');
+    try {
+      const { error: saveError } = await supabase.from('profiles').update({
+        weight_kg: Number(kg.toFixed(2)), height_cm: cm, bmi: Number((kg / (cm / 100) ** 2).toFixed(1)),
+      }).eq('id', profile.id);
+      if (saveError) throw saveError;
+      await refreshProfile();
+      onClose();
+    } catch (saveError) {
+      setError(blankError(saveError));
+    } finally { setBusy(false); }
+  };
+  return <div className="modal-backdrop" onClick={onClose}><form className="card stack bmi-dialog" role="dialog" aria-modal="true" aria-labelledby="bmi-title" onClick={(event) => event.stopPropagation()} onSubmit={save}>
+    <h2 id="bmi-title">Calculer mon IMC</h2>
+    <label>Poids<input type="number" step="any" min="0.01" required value={weight} onChange={(event) => setWeight(event.target.value)} /></label>
+    <label>Unité<select value={unit} onChange={(event) => {
+      const nextUnit = event.target.value;
+      if (weight !== '') setWeight(String(Number((Number(weight) * (nextUnit === 'lbs' ? 2.2046226218 : 1 / 2.2046226218)).toFixed(2))));
+      setUnit(nextUnit);
+    }}><option value="kg">kg</option><option value="lbs">lbs</option></select></label>
+    <label>Taille (cm)<input type="number" step="any" min="0.01" required value={height} onChange={(event) => setHeight(event.target.value)} /></label>
+    <ErrorMessage>{error}</ErrorMessage>
+    <div className="profile-actions"><button type="button" className="button secondary" onClick={onClose}>Annuler</button><button className="button primary" disabled={busy}>Enregistrer</button></div>
+  </form></div>;
+}
+
 function PublicProfileScreen() {
   const { id } = useParams();
   const ownProfile = useAuthStore((state) => state.profile);
@@ -1700,6 +1911,7 @@ function PublicProfileScreen() {
   const [following, setFollowing] = useState(false);
   const [counts, setCounts] = useState({ followers: 0, following: 0 });
   const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
   const { points, error: chartError } = useStrengthHistory(id, profile || {});
   const loadPublicProfile = useCallback(async () => {
     const [profileResult, postResult, workoutResult, followerResult, followingResult] = await Promise.all([
@@ -1725,9 +1937,9 @@ function PublicProfileScreen() {
     loadPublicProfile().catch((loadError) => setError(blankError(loadError)));
   }, [loadPublicProfile]);
   useEffect(() => {
-    const refresh = () => {
+    const refresh = (event) => {
       setError('');
-      loadPublicProfile().catch((loadError) => setError(blankError(loadError)));
+      event.detail.tasks.push(loadPublicProfile());
     };
     window.addEventListener('axia:pull-refresh', refresh);
     return () => window.removeEventListener('axia:pull-refresh', refresh);
@@ -1739,6 +1951,18 @@ function PublicProfileScreen() {
     if (result.error) setError(result.error.message);
     else { setFollowing(!following); setCounts((current) => ({ ...current, followers: current.followers + (following ? -1 : 1) })); }
   };
+  const shareProfile = async () => {
+    try {
+      const url = `${window.location.origin}${import.meta.env.BASE_URL}u/${id}`;
+      if (navigator.share) await navigator.share({ title: 'Profil Axia', url });
+      else {
+        await navigator.clipboard.writeText(url);
+        setNotice('Lien du profil copié.');
+      }
+    } catch (shareError) {
+      if (shareError.name !== 'AbortError') setError(blankError(shareError));
+    }
+  };
   const deletePost = async (post) => {
     const { data: deletedPost, error: deleteError } = await supabase.from('posts')
       .delete().eq('id', post.id).eq('user_id', ownProfile.id).select('id').maybeSingle();
@@ -1746,11 +1970,12 @@ function PublicProfileScreen() {
     if (deletedPost?.id !== post.id) throw new Error('La publication n’a pas été supprimée. Vérifiez la permission RLS posts_delete_own.');
     setPosts((current) => current.filter((item) => item.id !== post.id));
   };
-  if (!profile) return <div className="page-stack"><ErrorMessage>{error}</ErrorMessage><Card>Chargement du profil…</Card></div>;
+  if (!profile) return error ? <ErrorMessage>{error}</ErrorMessage> : <LoadingSkeleton />;
   return (
     <div className="page-stack">
-      <PageTitle action={<button className="icon-button" onClick={() => history.back()} aria-label="Retour"><ArrowLeft size={19} /></button>}>Profil</PageTitle>
-      <Card className="profile-card"><Avatar src={profile.avatar_url} name={profile.display_name} size={76} /><div className="profile-main"><h2>{profile.display_name}</h2><p className="muted">@{profile.username}</p><div className="profile-counts"><b>{counts.followers}</b> abonnés <b>{counts.following}</b> abonnements</div></div>{ownProfile.id !== id && <><button className={`button ${following ? 'secondary' : 'primary'}`} onClick={toggleFollow}>{following ? 'Abonné ✓' : 'Suivre'}</button><Link className="button secondary" to={`/inbox/${id}`} aria-label="Envoyer un message"><MessageSquare size={17} /> Message</Link></>}</Card>
+      <PageTitle action={<div className="profile-actions"><button className="icon-button" onClick={shareProfile} aria-label="Partager le profil"><Share2 size={19} /></button><button className="icon-button" onClick={() => history.back()} aria-label="Retour"><ArrowLeft size={19} /></button></div>}>Profil</PageTitle>
+      {notice && <p className="success" role="status">{notice}</p>}
+      <Card className="profile-card"><Avatar src={profile.avatar_url} name={profile.display_name} size={76} /><div className="profile-main"><h2>{profile.display_name}</h2><p className="muted">@{profile.username}</p><div className="profile-counts"><b>{counts.followers}</b> abonnés <b>{counts.following}</b> abonnements</div></div>{ownProfile.id !== id && <div className="profile-actions public-profile-actions"><button className={`button ${following ? 'secondary' : 'primary'}`} onClick={toggleFollow}>{following ? 'Abonné ✓' : 'Suivre'}</button><Link className="button secondary" to={`/inbox/${id}`} aria-label="Envoyer un message"><MessageSquare size={17} /> Message</Link></div>}</Card>
       <div className="tabs">{['Activités', 'Photos', 'Stats'].map((item) => <button key={item} className={tab === item ? 'active' : ''} onClick={() => setTab(item)}>{item}</button>)}</div>
       {tab === 'Activités' && <>{posts.map((post) => <PostCard key={post.id} post={post} showActions={false} currentUserId={ownProfile.id} onDelete={deletePost} />)}{workouts.map((workout) => <Card className="workout-history" key={workout.id}><Dumbbell size={18} /><div><b>{workout.title}</b><small>{workout.duration_min || 0} min · {new Date(workout.created_at).toLocaleDateString('fr-FR')}</small></div></Card>)}</>}
       {tab === 'Photos' && <div className="photo-grid profile-photo-grid">{posts.filter((post) => post.photo_url || post.selfie_url).map((post) => (
@@ -1801,7 +2026,20 @@ function CommentsScreen() {
     else { setComments((current) => [...current, { ...data, author: profile }]); setText(''); }
     setBusy(false);
   };
-  return <div className="page-stack"><PageTitle action={<Link className="button secondary" to="/"><ArrowLeft size={16} /> Accueil</Link>}>Commentaires</PageTitle>{comments.length ? comments.map((comment) => <Card className="comment-row" key={comment.id}><Avatar src={comment.author?.avatar_url} name={comment.author?.display_name} size={36} /><div><b>{comment.author?.display_name || comment.author?.username || 'Membre'}</b><small>{timeAgo(comment.created_at)}</small><p>{comment.text}</p></div></Card>) : <Empty>Soyez le premier à commenter.</Empty>}<form className="comment-form" onSubmit={send}><input value={text} onChange={(event) => setText(event.target.value)} placeholder="Écrire un commentaire…" maxLength={1000} /><button className="button primary" disabled={busy || !text.trim()}><Send size={17} /> Envoyer</button></form><ErrorMessage>{error}</ErrorMessage></div>;
+  const deleteComment = async (comment) => {
+    if (!window.confirm('Supprimer ce commentaire ?')) return;
+    setError('');
+    try {
+      const { data, error: deleteError } = await supabase.from('comments')
+        .delete().eq('id', comment.id).eq('user_id', profile.id).select('id').maybeSingle();
+      if (deleteError) throw deleteError;
+      if (!data) throw new Error('Le commentaire n’a pas été supprimé.');
+      setComments(await load());
+    } catch (deleteError) {
+      setError(blankError(deleteError));
+    }
+  };
+  return <div className="page-stack"><PageTitle action={<Link className="button secondary" to="/"><ArrowLeft size={16} /> Accueil</Link>}>Commentaires</PageTitle>{comments.length ? comments.map((comment) => <Card className="comment-row" key={comment.id}><Avatar src={comment.author?.avatar_url} name={comment.author?.display_name} size={36} /><div><b>{comment.author?.display_name || comment.author?.username || 'Membre'}</b><small>{timeAgo(comment.created_at)}</small><p>{comment.text}</p></div>{comment.user_id === profile.id && <button className="icon-button comment-delete" type="button" aria-label="Supprimer le commentaire" onClick={() => deleteComment(comment)}><Trash2 size={16} /></button>}</Card>) : <Empty>Soyez le premier à commenter.</Empty>}<form className="comment-form" onSubmit={send}><input value={text} onChange={(event) => setText(event.target.value)} placeholder="Écrire un commentaire…" maxLength={1000} /><button className="button primary" disabled={busy || !text.trim()}><Send size={17} /> Envoyer</button></form><ErrorMessage>{error}</ErrorMessage></div>;
 }
 
 function CreatePostScreen() {
@@ -2391,13 +2629,19 @@ export default App;
 
 function ConversationsScreen() {
   const profile = useAuthStore((state) => state.profile);
+  const searchInput = useRef(null);
   const [threads, setThreads] = useState([]);
   const [query, setQuery] = useState('');
   const [searchResults, setSearchResults] = useState([]);
   const [error, setError] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [groups, setGroups] = useState([]);
+  const [showNew, setShowNew] = useState(false);
+  const [showGroup, setShowGroup] = useState(false);
+  const [suggestions, setSuggestions] = useState([]);
   const loadThreads = useCallback(async () => {
     const { data, error: queryError } = await supabase.from('messages').select('id,sender_id,recipient_id,body,image_url,selfie_url,created_at,read_at')
-      .or(`sender_id.eq.${profile.id},recipient_id.eq.${profile.id}`).order('created_at', { ascending: false }).limit(500);
+      .is('conversation_id', null).or(`sender_id.eq.${profile.id},recipient_id.eq.${profile.id}`).order('created_at', { ascending: false }).limit(500);
     if (queryError) throw queryError;
     const latest = new Map();
     for (const message of data || []) {
@@ -2412,17 +2656,53 @@ function ConversationsScreen() {
     const byId = new Map((people.data || []).map((person) => [person.id, person]));
     setThreads(ids.map((id) => ({ person: byId.get(id) || { id, display_name: 'Membre' }, ...latest.get(id) })));
   }, [profile.id]);
+  const loadGroups = useCallback(async () => {
+    const { data, error: groupError } = await supabase.from('conversation_members')
+      .select('conversation:conversations(id,name,created_by,created_at)').eq('user_id', profile.id);
+    if (groupError) throw groupError;
+    const conversations = (data || []).map((item) => item.conversation).filter(Boolean);
+    const ids = conversations.map((item) => item.id);
+    const result = ids.length ? await supabase.from('messages').select('conversation_id,body,created_at')
+      .in('conversation_id', ids).order('created_at', { ascending: false }).limit(500) : { data: [], error: null };
+    if (result.error) throw result.error;
+    const latest = new Map();
+    (result.data || []).forEach((message) => { if (!latest.has(message.conversation_id)) latest.set(message.conversation_id, message); });
+    setGroups(conversations.map((group) => ({ ...group, last: latest.get(group.id) }))
+      .sort((a, b) => new Date(b.last?.created_at || b.created_at) - new Date(a.last?.created_at || a.created_at)));
+  }, [profile.id]);
+  const loadSuggestions = useCallback(async () => {
+    const followed = await supabase.from('follows').select('following_id').eq('follower_id', profile.id);
+    if (followed.error) throw followed.error;
+    const ids = (followed.data || []).map((item) => item.following_id);
+    if (!ids.length) { setSuggestions([]); return; }
+    const [people, presence] = await Promise.all([
+      supabase.from('profiles').select('id,display_name,username,avatar_url').in('id', ids),
+      supabase.from('user_presence').select('user_id,status,last_seen').in('user_id', ids),
+    ]);
+    if (people.error || presence.error) throw people.error || presence.error;
+    const statuses = new Map((presence.data || []).map((item) => [item.user_id, item]));
+    setSuggestions((people.data || []).map((person) => {
+      const state = statuses.get(person.id);
+      return { ...person, status: state && Date.now() - new Date(state.last_seen).getTime() < 90000 ? state.status : 'offline' };
+    }).sort((a, b) => Number(b.status === 'online') - Number(a.status === 'online')));
+  }, [profile.id]);
   useEffect(() => {
-    loadThreads().catch((loadError) => setError(blankError(loadError)));
-  }, [loadThreads]);
+    Promise.all([loadThreads(), loadGroups(), loadSuggestions()]).catch((loadError) => setError(blankError(loadError))).finally(() => setLoading(false));
+  }, [loadThreads, loadGroups, loadSuggestions]);
   useEffect(() => {
-    const refresh = () => {
+    const timer = window.setInterval(() => {
+      loadSuggestions().catch((loadError) => setError(blankError(loadError)));
+    }, 30000);
+    return () => window.clearInterval(timer);
+  }, [loadSuggestions]);
+  useEffect(() => {
+    const refresh = (event) => {
       setError('');
-      loadThreads().catch((loadError) => setError(blankError(loadError)));
+      event.detail.tasks.push(loadThreads(), loadGroups(), loadSuggestions());
     };
     window.addEventListener('axia:pull-refresh', refresh);
     return () => window.removeEventListener('axia:pull-refresh', refresh);
-  }, [loadThreads]);
+  }, [loadThreads, loadGroups, loadSuggestions]);
   useEffect(() => {
     let active = true;
     const timer = setTimeout(async () => {
@@ -2446,16 +2726,21 @@ function ConversationsScreen() {
     `${thread.person.display_name || ''} ${thread.person.username || ''} ${thread.message.body || ''}`
       .toLowerCase().includes(query.trim().toLowerCase())
   ));
+  if (loading) return <LoadingSkeleton />;
   return (
     <div className="page-stack messages-page">
       <div className="messages-heading">
         <div><small>@{profile.username}</small><h1>Messages</h1></div>
-        <Link className="icon-button" to="/contacts" aria-label="Créer une conversation"><MessageSquare size={20} /><Plus size={12} /></Link>
+        <button className="icon-button" type="button" onClick={() => setShowNew(!showNew)} aria-label="Nouveau message"><MessageSquare size={20} /><Plus size={12} /></button>
       </div>
+      {showNew && <div className="profile-actions"><button className="button secondary" onClick={() => { setShowNew(false); searchInput.current?.focus(); }}>Nouvelle conversation</button><button className="button primary" onClick={() => { setShowGroup(true); setShowNew(false); }}>Nouveau groupe</button></div>}
+      {showGroup && <GroupDialog onClose={() => setShowGroup(false)} />}
       <StoryBar />
-      <label className="search-field"><Search size={18} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Recherchez ou demandez…" /></label>
+      <label className="search-field"><Search size={18} /><input ref={searchInput} value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Recherchez ou demandez…" /></label>
       {searchResults.length > 0 && <Card className="search-results">{searchResults.map((person) => <Link key={person.id} to={`/inbox/${person.id}`}><Avatar src={person.avatar_url} name={person.display_name} size={36} /><span><b>{person.display_name || person.username}</b><small>@{person.username}</small></span><ChevronRight size={17} /></Link>)}</Card>}
       {error && <ErrorMessage>{error}</ErrorMessage>}
+      {suggestions.some((person) => person.status === 'online' || !threads.some((thread) => thread.person.id === person.id)) && <section><h2>Suggestions</h2><div className="suggestion-list">{suggestions.filter((person) => person.status === 'online' || !threads.some((thread) => thread.person.id === person.id)).map((person) => <Link className="suggestion" to={`/inbox/${person.id}`} key={person.id}><span className="suggestion-avatar"><Avatar src={person.avatar_url} name={person.display_name} size={44} /><i className={`presence-dot ${person.status}`} /></span><small>{person.display_name || person.username}</small></Link>)}</div></section>}
+      {groups.filter((group) => group.name.toLowerCase().includes(query.trim().toLowerCase())).map((group) => <Link className="thread-row" key={group.id} to={`/group/${group.id}`}><Users size={30} /><span><b>{group.name}</b><small>{group.last?.body || 'Nouvelle conversation de groupe'}</small></span><ChevronRight size={18} /></Link>)}
       {filteredThreads.length ? filteredThreads.map((thread) => {
         const preview = thread.message.body
           ? `${thread.message.sender_id === profile.id ? 'Vous : ' : ''}${thread.message.body}`
@@ -2463,14 +2748,127 @@ function ConversationsScreen() {
         const status = thread.message.sender_id === profile.id && thread.message.read_at
           ? 'Vu'
           : timeAgo(thread.message.created_at);
-        return <Link className="thread-row" key={thread.person.id} to={`/inbox/${thread.person.id}`}>
-          <Avatar src={thread.person.avatar_url} name={thread.person.display_name} />
-          <span><b>{thread.person.display_name || thread.person.username}</b><small>{preview}</small><small>{status}</small></span>
+        return <div className="thread-row" key={thread.person.id}>
+          <Link to={`/u/${thread.person.id}`} aria-label={`Profil de ${thread.person.display_name || thread.person.username}`}><Avatar src={thread.person.avatar_url} name={thread.person.display_name} /></Link>
+          <span><Link to={`/u/${thread.person.id}`}><b>{thread.person.display_name || thread.person.username}</b></Link><Link to={`/inbox/${thread.person.id}`}><small>{preview}</small><small>{status}</small></Link></span>
+          <Link className="icon-button" to={`/inbox/${thread.person.id}`} aria-label="Ouvrir la conversation"><ChevronRight size={18} /></Link>
           {thread.unread > 0 && <i className="unread-dot" />}
-        </Link>;
-      }) : <Empty>{query ? 'Aucune conversation correspondante.' : 'Aucune conversation. Recherche un membre ou crée un nouveau message.'}</Empty>}
+        </div>;
+      }) : !groups.some((group) => group.name.toLowerCase().includes(query.trim().toLowerCase())) && <Empty>{query ? 'Aucune conversation correspondante.' : 'Aucune conversation. Recherche un membre ou crée un nouveau message.'}</Empty>}
     </div>
   );
+}
+
+function GroupDialog({ onClose }) {
+  const navigate = useNavigate();
+  const profile = useAuthStore((state) => state.profile);
+  const [name, setName] = useState('');
+  const [friends, setFriends] = useState([]);
+  const [selected, setSelected] = useState([]);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    let active = true;
+    const load = async () => {
+      const { data, error: followsError } = await supabase.from('follows').select('following_id').eq('follower_id', profile.id);
+      if (followsError) throw followsError;
+      const ids = (data || []).map((item) => item.following_id);
+      const people = ids.length ? await supabase.from('profiles').select('id,display_name,username,avatar_url').in('id', ids) : { data: [], error: null };
+      if (people.error) throw people.error;
+      if (active) setFriends(people.data || []);
+    };
+    load().catch((loadError) => { if (active) setError(blankError(loadError)); });
+    return () => { active = false; };
+  }, [profile.id]);
+  const create = async (event) => {
+    event.preventDefault();
+    setBusy(true);
+    setError('');
+    try {
+      const { data, error: createError } = await supabase.rpc('create_group_conversation', { p_name: name.trim(), p_members: selected });
+      if (createError) throw createError;
+      navigate(`/group/${data}`);
+    } catch (createError) { setError(blankError(createError)); }
+    finally { setBusy(false); }
+  };
+  return <div className="modal-backdrop" onClick={onClose}><form className="card stack group-dialog" role="dialog" aria-modal="true" aria-label="Nouveau groupe" onClick={(event) => event.stopPropagation()} onSubmit={create}>
+    <h2>Nouveau groupe</h2><label>Nom du groupe<input required maxLength={80} value={name} onChange={(event) => setName(event.target.value)} /></label>
+    <p className="muted">Choisissez au moins deux personnes que vous suivez.</p>
+    <div className="group-friends">{friends.map((friend) => <label key={friend.id}><input type="checkbox" checked={selected.includes(friend.id)} onChange={(event) => setSelected((current) => event.target.checked ? [...current, friend.id] : current.filter((id) => id !== friend.id))} /> {friend.display_name || friend.username}</label>)}</div>
+    <ErrorMessage>{error}</ErrorMessage><div className="profile-actions"><button type="button" className="button secondary" onClick={onClose}>Annuler</button><button className="button primary" disabled={busy || selected.length < 2 || !name.trim()}>Créer le groupe</button></div>
+  </form></div>;
+}
+
+function GroupConversationScreen() {
+  const { conversationId } = useParams();
+  const profile = useAuthStore((state) => state.profile);
+  const [conversation, setConversation] = useState(null);
+  const [members, setMembers] = useState([]);
+  const [friends, setFriends] = useState([]);
+  const [messages, setMessages] = useState([]);
+  const [text, setText] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [managing, setManaging] = useState(false);
+  const load = useCallback(async () => {
+    const [groupResult, membersResult, messagesResult] = await Promise.all([
+      supabase.from('conversations').select('id,name,created_by').eq('id', conversationId).single(),
+      supabase.from('conversation_members').select('user_id').eq('conversation_id', conversationId),
+      supabase.from('messages').select('id,sender_id,body,created_at').eq('conversation_id', conversationId).order('created_at', { ascending: false }).limit(200),
+    ]);
+    const queryError = groupResult.error || membersResult.error || messagesResult.error;
+    if (queryError) throw queryError;
+    const ids = [...new Set([...(membersResult.data || []).map((item) => item.user_id), ...(messagesResult.data || []).map((item) => item.sender_id)])];
+    const people = ids.length ? await supabase.from('profiles').select('id,display_name,username').in('id', ids) : { data: [], error: null };
+    if (people.error) throw people.error;
+    const byId = new Map((people.data || []).map((person) => [person.id, person]));
+    setConversation(groupResult.data);
+    setMembers((membersResult.data || []).map((item) => byId.get(item.user_id)).filter(Boolean));
+    setMessages((messagesResult.data || []).reverse().map((item) => ({ ...item, author: byId.get(item.sender_id) })));
+    if (groupResult.data.created_by === profile.id) {
+      const followed = await supabase.from('follows').select('following_id').eq('follower_id', profile.id);
+      if (followed.error) throw followed.error;
+      const followedIds = (followed.data || []).map((item) => item.following_id);
+      const friendResult = followedIds.length ? await supabase.from('profiles').select('id,display_name,username').in('id', followedIds) : { data: [], error: null };
+      if (friendResult.error) throw friendResult.error;
+      setFriends(friendResult.data || []);
+    }
+  }, [conversationId, profile.id]);
+  useEffect(() => {
+    let active = true;
+    const refresh = () => load().catch((loadError) => { if (active) setError(blankError(loadError)); });
+    refresh();
+    const timer = window.setInterval(refresh, 6000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [load]);
+  const send = async (event) => {
+    event.preventDefault();
+    if (!text.trim()) return;
+    setBusy(true);
+    setError('');
+    try {
+      const { error: sendError } = await supabase.from('messages').insert({ sender_id: profile.id, conversation_id: conversationId, body: text.trim() });
+      if (sendError) throw sendError;
+      setText('');
+      await load();
+    } catch (sendError) { setError(blankError(sendError)); }
+    finally { setBusy(false); }
+  };
+  const changeMember = async (userId, add) => {
+    setError('');
+    try {
+      const { error: memberError } = await supabase.rpc('manage_group_member', { p_conversation_id: conversationId, p_user_id: userId, p_add: add });
+      if (memberError) throw memberError;
+      await load();
+    } catch (memberError) { setError(blankError(memberError)); }
+  };
+  if (!conversation) return error ? <ErrorMessage>{error}</ErrorMessage> : <LoadingSkeleton />;
+  return <div className="page-stack conversation-page">
+    <div className="conversation-heading"><Link className="button secondary" to="/inbox"><ArrowLeft size={16} /> Messages</Link><h1>{conversation.name}</h1>{conversation.created_by === profile.id && <button className="icon-button" aria-label="Gérer les membres" onClick={() => setManaging(!managing)}><Users size={20} /></button>}</div>
+    {managing && <div className="card group-members"><b>Membres</b>{members.filter((member) => member.id !== profile.id).map((member) => <div key={member.id}>{member.display_name || member.username}<button type="button" className="link-button" onClick={() => changeMember(member.id, false)}>Retirer</button></div>)}<b>Ajouter</b>{friends.filter((friend) => !members.some((member) => member.id === friend.id)).map((friend) => <div key={friend.id}>{friend.display_name || friend.username}<button type="button" className="link-button" onClick={() => changeMember(friend.id, true)}>Ajouter</button></div>)}</div>}
+    <div className="message-list">{messages.map((message) => <div className={`message-bubble ${message.sender_id === profile.id ? 'own' : ''}`} key={message.id}><Link to={`/u/${message.sender_id}`} className="group-sender" style={{ color: ['#78a8ff', '#f9a8d4', '#86efac', '#fdba74', '#c4b5fd'][Number.parseInt(message.sender_id.slice(0, 4), 16) % 5] }}>{message.author?.display_name || message.author?.username || 'Membre'}</Link><p>{message.body}</p><small>{new Date(message.created_at).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}</small></div>)}</div>
+    <div className="conversation-composer"><form className="comment-form" onSubmit={send}><input value={text} onChange={(event) => setText(event.target.value)} placeholder="Écrire un message…" /><button className="button primary" disabled={busy || !text.trim()}><Send size={17} /></button></form><ErrorMessage>{error}</ErrorMessage></div>
+  </div>;
 }
 
 function ConversationThreadScreen() {
@@ -2496,6 +2894,7 @@ function ConversationThreadScreen() {
     const { error: readError } = await supabase.from('messages').update({ read_at: new Date().toISOString() })
       .eq('sender_id', userId).eq('recipient_id', profile.id).is('read_at', null);
     if (readError) throw readError;
+    window.dispatchEvent(new Event('axia:messages-read'));
     return { person: personResult.data, messages: messagesResult.data || [] };
   }, [profile.id, userId]);
   useEffect(() => {
@@ -2528,5 +2927,11 @@ function ConversationThreadScreen() {
     } catch (sendError) { setError(blankError(sendError)); }
     finally { setBusy(false); }
   };
-  return <div className="page-stack"><div className="conversation-heading"><Link className="button secondary" to="/inbox"><ArrowLeft size={16} /> Messages</Link><Avatar src={person?.avatar_url} name={person?.display_name || person?.username} size={38} /><h1>{person?.display_name || person?.username || 'Conversation'}</h1></div><div className="message-list">{messages.map((message) => <div key={message.id} className={`message-bubble ${message.sender_id === profile.id ? 'own' : ''}`}>{(message.image_url || message.selfie_url) && <div className="message-image">{message.image_url && <MediaImage src={message.image_url} alt="Photo envoyée" />}{message.selfie_url && <MediaImage src={message.selfie_url} alt={message.image_url ? 'Selfie' : 'Photo envoyée'} />}</div>}{message.body && <p>{message.body}</p>}<small>{new Date(message.created_at).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}</small></div>)}</div>{(photo || selfie) && <div className="file-selected"><span>{photo ? 'Photo arrière prête' : 'Pas de photo arrière'}</span><span>{selfie ? 'Selfie prêt' : 'Selfie facultatif'}</span><button className="icon-button" onClick={() => { setPhoto(null); setSelfie(null); }} aria-label="Retirer les photos"><X size={16} /></button></div>}<form className="comment-form" onSubmit={send}><input ref={fileRef} type="file" accept="image/*" capture="environment" hidden onChange={(event) => { setPhoto(event.target.files?.[0] || null); event.target.value = ''; }} /><input ref={selfieRef} type="file" accept="image/*" capture="user" hidden onChange={(event) => { setSelfie(event.target.files?.[0] || null); event.target.value = ''; }} /><button type="button" className="icon-button" onClick={() => fileRef.current?.click()} aria-label="Prendre la photo arrière"><Camera size={19} /></button><button type="button" className="icon-button" onClick={() => selfieRef.current?.click()} aria-label="Ajouter un selfie en incrustation"><UserPlus size={18} /></button><input value={text} onChange={(event) => setText(event.target.value)} placeholder="Écrire un message…" /><button className="button primary" disabled={busy || (!text.trim() && !photo && !selfie)}><Send size={17} /></button></form><ErrorMessage>{error}</ErrorMessage></div>;
+  return <div className="page-stack conversation-page">
+    <div className="conversation-heading"><Link className="button secondary" to="/inbox"><ArrowLeft size={16} /> Messages</Link><Link className="conversation-person" to={`/u/${userId}`}><Avatar src={person?.avatar_url} name={person?.display_name || person?.username} size={38} /><h1>{person?.display_name || person?.username || 'Conversation'}</h1></Link></div>
+    <div className="message-list">{messages.map((message) => <div key={message.id} className={`message-bubble ${message.sender_id === profile.id ? 'own' : ''}`}>{(message.image_url || message.selfie_url) && <div className="message-image">{message.image_url && <MediaImage src={message.image_url} alt="Photo envoyée" />}{message.selfie_url && <MediaImage src={message.selfie_url} alt={message.image_url ? 'Selfie' : 'Photo envoyée'} />}</div>}{message.body && <p>{message.body}</p>}<small>{new Date(message.created_at).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}</small></div>)}</div>
+    <div className="conversation-composer">{(photo || selfie) && <div className="file-selected"><span>{photo ? 'Photo arrière prête' : 'Pas de photo arrière'}</span><span>{selfie ? 'Selfie prêt' : 'Selfie facultatif'}</span><button className="icon-button" onClick={() => { setPhoto(null); setSelfie(null); }} aria-label="Retirer les photos"><X size={16} /></button></div>}
+      <form className="comment-form" onSubmit={send}><input ref={fileRef} type="file" accept="image/*" capture="environment" hidden onChange={(event) => { setPhoto(event.target.files?.[0] || null); event.target.value = ''; }} /><input ref={selfieRef} type="file" accept="image/*" capture="user" hidden onChange={(event) => { setSelfie(event.target.files?.[0] || null); event.target.value = ''; }} /><button type="button" className="icon-button" onClick={() => fileRef.current?.click()} aria-label="Prendre la photo arrière"><Camera size={19} /></button><button type="button" className="icon-button" onClick={() => selfieRef.current?.click()} aria-label="Ajouter un selfie en incrustation"><UserPlus size={18} /></button><input value={text} onFocus={(event) => { const input = event.currentTarget; window.setTimeout(() => input.scrollIntoView({ block: 'nearest' }), 300); }} onChange={(event) => setText(event.target.value)} placeholder="Écrire un message…" /><button className="button primary" disabled={busy || (!text.trim() && !photo && !selfie)}><Send size={17} /></button></form><ErrorMessage>{error}</ErrorMessage>
+    </div>
+  </div>;
 }

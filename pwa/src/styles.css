@@ -334,6 +334,23 @@ label.stack, .stack label { display: flex; flex-direction: column; gap: 7px; col
 .profile-photo-close { position: absolute; z-index: 1; top: 22px; right: 22px; color: #fff; background: rgb(5 12 22 / 70%); }
 .profile-photo-dialog > p { margin: 10px 2px 0; }
 .comment-row { display: flex; align-items: flex-start; gap: 10px; }
+.comment-delete { margin-left: auto; flex-shrink: 0; }
+.sortable-exercise { display: flex; align-items: flex-start; gap: 4px; }
+.sortable-content { flex: 1; min-width: 0; }
+.drag-handle { flex: 0 0 30px; min-height: 38px; display: grid; place-items: center; padding: 0; border: 0; color: var(--muted); background: transparent; cursor: grab; touch-action: none; }
+.drag-handle:active { cursor: grabbing; }
+.bmi-card { color: inherit; cursor: pointer; }
+.bmi-dialog { width: min(420px, 100%); }
+.skeleton-list { display: grid; gap: 14px; }
+.skeleton { border-radius: 14px; background: linear-gradient(90deg, #132238 25%, #213653 45%, #132238 65%); background-size: 220% 100%; animation: skeleton-shimmer 1.4s linear infinite; }
+.skeleton-heading { width: 40%; height: 28px; }
+.skeleton-card { height: 150px; }
+@keyframes skeleton-shimmer { to { background-position: -220% 0; } }
+.post-like-animation { position: absolute; z-index: 3; top: 50%; left: 50%; pointer-events: none; color: white !important; filter: drop-shadow(0 2px 6px #0008); animation: post-heart .8s ease-out forwards; }
+@keyframes post-heart { 0% { opacity: 0; transform: translate(-50%, -50%) scale(.3); } 25% { opacity: 1; transform: translate(-50%, -50%) scale(1.15); } 100% { opacity: 0; transform: translate(-50%, -50%) scale(1); } }
+.copy-notice { position: absolute; right: 0; z-index: 4; width: max-content; padding: 6px 9px; border-radius: 8px; background: #29415f; font-size: 12px; }
+.nav-message-icon { position: relative; display: inline-flex; }
+.message-count { position: absolute; top: -5px; right: -9px; min-width: 18px; height: 18px; display: grid; place-items: center; padding: 0 3px; border-radius: 10px; color: white; background: #ef4444; font-size: 10px; }
 .comment-row > div { display: flex; flex-direction: column; gap: 4px; font-size: 12px; }
 .comment-row small { color: var(--muted); }
 .comment-row p { margin: 4px 0 0; font-size: 14px; }
@@ -415,6 +432,28 @@ label.stack, .stack label { display: flex; flex-direction: column; gap: 7px; col
 .messages-heading .icon-button svg + svg { margin-left: -10px; margin-top: 12px; color: var(--blue); stroke-width: 3; }
 .conversation-heading { display: flex; align-items: center; gap: 10px; }
 .conversation-heading h1 { flex: 1; margin: 0; font-size: 19px; }
+.conversation-person { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.conversation-person h1, .profile-main h2 { overflow-wrap: anywhere; }
+.public-profile-actions { flex-wrap: wrap; }
+.public-profile-actions .button { justify-content: center; }
+.thread-row > span > a { display: flex; flex-direction: column; gap: 4px; }
+.conversation-page { height: calc(100dvh - 64px - 86px - env(safe-area-inset-bottom) - 70px); min-height: 250px; }
+.conversation-page .message-list { flex: 1; min-height: 0; overflow-y: auto; }
+.conversation-composer { flex-shrink: 0; padding-bottom: env(safe-area-inset-bottom); background: var(--bg); }
+.group-dialog { width: min(460px, 100%); max-height: 85vh; overflow-y: auto; }
+.group-friends { display: grid; gap: 8px; max-height: 35vh; overflow-y: auto; }
+.group-friends label { display: flex; align-items: center; gap: 8px; }
+.group-friends input { width: auto; }
+.group-members { display: grid; gap: 8px; max-height: 30vh; overflow-y: auto; }
+.group-members div { display: flex; justify-content: space-between; gap: 10px; }
+.group-sender { color: #78a8ff; font-weight: 700; font-size: 11px; }
+.suggestion-list { display: flex; gap: 12px; overflow-x: auto; }
+.suggestion { display: flex; flex: 0 0 72px; flex-direction: column; align-items: center; gap: 5px; text-align: center; }
+.suggestion small { max-width: 72px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.suggestion-avatar { position: relative; }
+.presence-dot { position: absolute; right: 0; bottom: 0; width: 12px; height: 12px; border: 2px solid var(--bg); border-radius: 50%; background: #6b7280; }
+.presence-dot.online { background: #22c55e; }
+.presence-dot.workout { background: #ef4444; }
 .setting-row { display: flex; align-items: center; justify-content: space-between; gap: 15px; }
 .setting-row p { margin: 5px 0 0; font-size: 12px; }
 .switch { width: 48px; height: 28px; padding: 3px; border: 0; border-radius: 20px; background: #3b4e68; cursor: pointer; }
