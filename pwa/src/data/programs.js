@@ -1,5 +1,16 @@
 const exercise = (name, sets, reps, rest_seconds = 90) => ({ name, sets, reps, rest_seconds });
-const session = (name, duration_min, exercises) => ({ name, duration_min, exercises });
+const session = (name, duration_min, exercises) => ({
+  name,
+  duration_min,
+  difficulty: duration_min >= 55 ? 'Intermédiaire' : 'Facile',
+  equipment: 'Banc, barres et haltères',
+  sections: [
+    { name: 'Échauffement', exercises: exercises.slice(0, 1) },
+    { name: 'Effort principal', parts: ['Partie 1', 'Partie 2'], exercises: exercises.slice(1) },
+    { name: 'Retour au calme', exercises: [] },
+  ],
+  exercises,
+});
 
 export const programs = [
   {
@@ -201,4 +212,14 @@ export const programs = [
       ]),
     ],
   },
-];
+].map((program, index) => {
+  const name = `${program.name} ${program.description}`.toLowerCase();
+  return {
+    ...program,
+    category: /pull|dos|bras/.test(name) ? 'Pullup'
+      : /cardio|course|endurance/.test(name) ? 'Cardio'
+      : /push|pector|triceps/.test(name) ? 'Force'
+      : 'Force',
+    visual_tone: index % 3 === 0 ? 'push' : index % 3 === 1 ? 'pull' : 'legs',
+  };
+});

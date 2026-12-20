@@ -17,6 +17,7 @@ import { isStoredMedia, MEDIA_URL_REFRESH_MS, resolveMediaUrl, uploadMedia } fro
 import { PostSocialProvider, usePostSocial } from './lib/postSocial';
 import { MentionInput, SocialText } from './lib/SocialText';
 import { reactions, workoutStreak } from './lib/social';
+import { Icon, SvgSprite } from './components/SvgIcons';
 import { exerciseCatalog, muscleGroups } from './lib/catalog';
 import { programs } from './data/programs';
 
@@ -201,12 +202,13 @@ function App() {
   if (!session) return <LoginScreen />;
   if (!profile) return <SplashScreen />;
   return (
-    <PostSocialProvider key={profile.id} userId={profile.id}><div className="app-shell">
+    <><SvgSprite /><PostSocialProvider key={profile.id} userId={profile.id}><div className="app-shell">
       <Routes>
         <Route element={<Layout />}>
           <Route index element={<FeedScreen />} />
           <Route path="train" element={<TrainScreen />} />
           <Route path="workout" element={<WorkoutSessionScreen />} />
+          <Route path="exercise" element={<ExerciseDetailScreen />} />
           <Route path="me" element={<YouScreen />} />
           <Route path="u/:id" element={<PublicProfileScreen />} />
           <Route path="member/:username" element={<MentionProfileScreen />} />
@@ -227,7 +229,7 @@ function App() {
           <Route path="*" element={<Navigate to="/" replace />} />
         </Route>
       </Routes>
-    </div></PostSocialProvider>
+    </div></PostSocialProvider></>
   );
 }
 
@@ -984,7 +986,7 @@ function OneRmSummary() {
       <div className="one-rm-cards">
         {lifts.map(([field, label, name], index) => (
           <Card key={field} className={`one-rm-card rm-${index}`}>
-            <span className="stat-icon"><Dumbbell size={17} /></span>
+            <span className="stat-icon"><Icon name={index === 0 ? 'bench' : index === 1 ? 'deadlift' : 'squat'} size={22} /></span>
             <span className="eyebrow">{label}</span>
             <strong>{Number(profile?.[field]) > 0 ? `${profile[field]} lbs` : '—'}</strong>
             <button className="one-rm-edit" aria-label={`Modifier le 1RM ${name}`} onClick={() => openEditor(field)}>
@@ -1023,12 +1025,46 @@ function createWorkoutExercise(exercise) {
   };
 }
 
+const exerciseIconName = (exercise = {}) => {
+  const name = `${exercise.name || ''} ${exercise.muscle_group || ''}`.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  if (/squat|fente|step/.test(name)) return 'squat';
+  if (/soulev|deadlift/.test(name)) return 'deadlift';
+  if (/developpe|bench|press/.test(name) && !/militaire/.test(name)) return 'bench';
+  if (/developpe militaire|elevations|epaules|militaire/.test(name)) return 'arms';
+  if (/traction|tirage|row|dos/.test(name)) return 'pullup';
+  if (/pompe|dip/.test(name)) return 'pushup';
+  if (/etirement|mobilite/.test(name)) return 'stretch';
+  if (/planche|crunch|abdos/.test(name)) return 'arms';
+  if (/barre|haltere|curl|triceps/.test(name)) return 'barbell';
+  return 'dumbbell';
+};
+
+const programVisual = (program, index = 0) => {
+  const name = `${program.name || ''} ${program.description || ''}`.toLowerCase();
+  if (/pull|dos|bras/.test(name)) return { icon: 'pullup', tone: 'pull' };
+  if (/push|pector|triceps/.test(name)) return { icon: 'pushup', tone: 'push' };
+  if (/squat|leg|jamb|full body/.test(name)) return { icon: 'squat', tone: 'legs' };
+  if (/cardio|course|endurance/.test(name)) return { icon: 'pulse', tone: 'cardio' };
+  return { icon: ['fullbody', 'barbell', 'dumbbell'][index % 3], tone: ['push', 'pull', 'legs'][index % 3] };
+};
+
+const exerciseDescription = (exercise) => exercise.description
+  || `Contrôlez le mouvement, gardez une respiration régulière et maintenez une posture stable pendant chaque répétition de ${exercise.name || 'cet exercice'}.`;
+
+const exerciseSteps = (exercise) => [
+  `Réglez l’équipement et adoptez une position stable pour ${exercise.name || 'cet exercice'}.`,
+  'Effectuez les séries avec une amplitude contrôlée, sans mouvement brusque.',
+  'Expirez pendant l’effort et inspirez pendant la phase de retour.',
+  'Arrêtez si la technique se dégrade ou si une douleur apparaît.',
+];
+
 function TrainScreen() {
   const navigate = useNavigate();
   const profile = useAuthStore((state) => state.profile);
   const refreshProfile = useAuthStore((state) => state.refreshProfile);
   const [query, setQuery] = useState('');
   const [group, setGroup] = useState('Tout');
+  const [programChip, setProgramChip] = useState('Tous');
   const [preferredMuscle, setPreferredMuscle] = useState('');
   const [exercises, setExercises] = useState(exerciseCatalog);
   const [selectedProgramId, setSelectedProgramId] = useState(null);
@@ -1070,13 +1106,21 @@ function TrainScreen() {
   )).sort((a, b) => Number(b.muscle_group === preferredMuscle) - Number(a.muscle_group === preferredMuscle)), [exercises, group, preferredMuscle, query]);
   const allPrograms = useMemo(() => [...customPrograms, ...programs], [customPrograms]);
   const visiblePrograms = useMemo(() => {
-    if (selectedCategoryId === null) return allPrograms;
-    if (selectedCategoryId === '__uncategorized__') {
+    let base = allPrograms;
+    if (selectedCategoryId === null) base = allPrograms;
+    else if (selectedCategoryId === '__uncategorized__') {
       const validCategoryIds = new Set(categories.map((category) => category.id));
-      return customPrograms.filter((program) => !program.category_id || !validCategoryIds.has(program.category_id));
-    }
-    return customPrograms.filter((program) => program.category_id === selectedCategoryId);
-  }, [allPrograms, categories, customPrograms, selectedCategoryId]);
+      base = customPrograms.filter((program) => !program.category_id || !validCategoryIds.has(program.category_id));
+    } else base = customPrograms.filter((program) => program.category_id === selectedCategoryId);
+    if (programChip === 'Tous') return base;
+    return base.filter((program) => program.category === programChip || (
+      programChip === 'Force' && /push|force|split|strong|phul|upper|lower/.test(`${program.name} ${program.description}`.toLowerCase())
+    ) || (
+      programChip === 'Pullup' && /pull|dos|traction/.test(`${program.name} ${program.description}`.toLowerCase())
+    ) || (
+      programChip === 'Cardio' && /cardio|course|endurance/.test(`${program.name} ${program.description}`.toLowerCase())
+    ));
+  }, [allPrograms, categories, customPrograms, selectedCategoryId, programChip]);
 
   const startSession = (program, workout) => {
     const byName = new Map(exercises.map((exercise) => [exercise.name.toLowerCase(), exercise]));
@@ -1095,6 +1139,9 @@ function TrainScreen() {
         title: `${program.name} · ${workout.name}`,
         programName: program.name,
         plannedDuration: workout.duration_min,
+        sessionName: workout.name,
+        equipment: workout.equipment || 'Banc, barres et haltères',
+        difficulty: workout.difficulty || (program.days_per_week >= 5 ? 'Intermédiaire' : 'Facile'),
         exercises: selected,
       },
     });
@@ -1199,7 +1246,10 @@ function TrainScreen() {
           </div>
         </div>
         <div className="program-category-list" aria-label="Dossiers de programmes">
-          <button type="button" className={`program-category-chip ${selectedCategoryId === null ? 'selected' : ''}`} onClick={() => setSelectedCategoryId(null)}>Tous</button>
+          <button type="button" className={`program-category-chip ${programChip === 'Tous' ? 'selected' : ''}`} onClick={() => setProgramChip('Tous')}>Tous</button>
+          {['Pullup', 'Force', 'Cardio'].map((chip) => (
+            <button type="button" key={chip} className={`program-category-chip ${programChip === chip ? 'selected' : ''}`} onClick={() => setProgramChip(chip)}><Icon name="folder" size={14} /> {chip}</button>
+          ))}
           {categories.map((category) => (
             <div className={`program-category-item ${selectedCategoryId === category.id ? 'selected' : ''}`} key={category.id}>
               <button type="button" className={`program-category-chip ${selectedCategoryId === category.id ? 'selected' : ''}`} onClick={() => setSelectedCategoryId(category.id)}>
@@ -1211,37 +1261,45 @@ function TrainScreen() {
           ))}
           {uncategorizedCount > 0 && <button type="button" className={`program-category-chip ${selectedCategoryId === '__uncategorized__' ? 'selected' : ''}`} onClick={() => setSelectedCategoryId('__uncategorized__')}>Sans catégorie ({uncategorizedCount})</button>}
         </div>
-        <div className="program-grid">
-        {visiblePrograms.map((program) => (
-          <section className="program-panel" key={program.id}>
-            <button className="program-card" aria-expanded={selectedProgramId === program.id} onClick={() => setSelectedProgramId((current) => current === program.id ? null : program.id)}>
-              <span className="program-icon"><Zap size={20} /></span><b>{program.name}</b>
-              {program.is_custom && <span className="program-custom-badge">Mon programme</span>}
-              <small>{program.description}</small>
-              <span className="link-inline">{program.days_per_week} jours/semaine · {program.sessions.length} séances <ChevronDown size={14} /></span>
-            </button>
-            {program.is_custom && <div className="program-card-actions">
-              <label>
-                <span>Dossier</span>
-                <select aria-label={`Dossier pour ${program.name}`} value={program.category_id || ''} onChange={(event) => changeProgramCategory(program, event.target.value)}>
-                  <option value="">Sans catégorie</option>
-                  {categories.map((category) => <option value={category.id} key={category.id}>{category.name}</option>)}
-                </select>
-              </label>
-              <button type="button" className="icon-button" aria-label={`Modifier ${program.name}`} onClick={() => setShowProgramBuilder(program)}><Pencil size={17} /></button>
-              <button type="button" className="icon-button destructive-icon" aria-label={`Supprimer ${program.name}`} onClick={() => deleteCustomProgram(program)}><Trash2 size={17} /></button>
-            </div>}
-            {selectedProgramId === program.id && <div className="program-session-list">
-              {program.sessions.map((workout) => (
-                <div className="program-session" key={workout.name}>
-                  <div><b>{workout.name}</b><small>{workout.duration_min} min · {workout.exercises.length} exercices</small></div>
-                  <p>{workout.exercises.map((exercise) => `${exercise.name} ${exercise.sets}×${exercise.rep_range || exercise.reps} · repos ${exercise.rest_seconds}s`).join(' · ')}</p>
-                  <button className="button secondary" onClick={() => startSession(program, workout)}>Ouvrir la séance <ArrowUpRight size={15} /></button>
-                </div>
-              ))}
-            </div>}
-          </section>
-        ))}
+        {customPrograms.length > 0 && <div className="personal-program-row">
+          {customPrograms.slice(0, 1).map((program) => (
+            <div className="personal-program-card" key={program.id}>
+              <span className="personal-program-icon"><Icon name={programVisual(program).icon} size={28} /></span>
+              <button type="button" className="personal-program-open" onClick={() => startSession(program, program.sessions[0])}><b>{program.name}</b><small>{program.sessions.length} séances · Intermédiaire · {program.sessions.reduce((sum, item) => sum + Number(item.duration_min || 45), 0)} min</small></button>
+              {program.is_custom && <span className="program-custom-badge">Perso</span>}
+              <div className="personal-program-actions">
+                <button type="button" className="icon-button" aria-label={`Modifier ${program.name}`} onClick={() => setShowProgramBuilder(program)}><Icon name="edit" size={17} /></button>
+                <button type="button" className="icon-button destructive-icon" aria-label={`Supprimer ${program.name}`} onClick={() => deleteCustomProgram(program)}><Icon name="trash" size={17} /></button>
+              </div>
+            </div>
+          ))}
+        </div>}
+        <div className="training-section-heading"><div><h2>Programmes recommandés</h2><p className="muted">Séances structurées pour progresser régulièrement</p></div><Icon name="arrow" size={20} /></div>
+        <div className="program-carousel">
+        {visiblePrograms.filter((program) => !program.is_custom).map((program, index) => {
+          const visual = programVisual(program, index);
+          return (
+            <section className="program-carousel-card" key={program.id}>
+              <button type="button" className={`program-visual ${visual.tone}`} onClick={() => startSession(program, program.sessions[0])} aria-expanded={selectedProgramId === program.id}>
+                <Icon name={visual.icon} size={64} />
+                <span className="program-play"><Icon name="play" size={17} /></span>
+              </button>
+              <div className="program-carousel-content">
+                <b>{program.name}</b>
+                <small>{program.description}</small>
+                <div><span className="difficulty-badge">{index % 2 ? 'Intermédiaire' : 'Facile'}</span><span>{program.sessions.length} séances · {program.days_per_week} j/sem</span></div>
+              </div>
+              {selectedProgramId === program.id && <div className="program-session-list">
+                {program.sessions.map((workout) => (
+                  <div className="program-session" key={workout.name}>
+                    <div><b>{workout.name}</b><small>{workout.duration_min} min · {workout.exercises.length} exercices</small></div>
+                    <button className="button secondary" onClick={() => startSession(program, workout)}>Ouvrir la séance <Icon name="arrow" size={15} /></button>
+                  </div>
+                ))}
+              </div>}
+            </section>
+          );
+        })}
         </div>
         {selectedCategoryId !== null && visiblePrograms.length === 0 && <Empty>Aucun programme dans ce dossier pour le moment.</Empty>}
       </Card>
@@ -1255,7 +1313,7 @@ function TrainScreen() {
         <ErrorMessage>{error}</ErrorMessage>
         <div className="exercise-list">{filtered.map((item) => (
           <div className="exercise-row" key={`${item.id}-${item.name}`}>
-            <span className={`exercise-icon ${item.muscle_group === 'Étirement' ? 'stretch-icon' : ''}`}><Dumbbell size={18} /></span>
+            <span className={`exercise-icon ${item.muscle_group === 'Étirement' ? 'stretch-icon' : ''}`}><Icon name={exerciseIconName(item)} size={22} /></span>
             <span className="exercise-info"><b>{item.name}</b><small>{item.description ? `${item.muscle_group} · ${item.description}` : item.muscle_group}</small></span>
             <button className="icon-button accent-icon" aria-label={`Ajouter ${item.name}`} onClick={() => navigate('/workout', { state: { title: item.name, exercises: [item] } })}><Plus size={19} /></button>
           </div>
@@ -1450,6 +1508,7 @@ function CreateProgramDialog({ program, exercises, categoryId, onClose, onSave }
               </div>
             </div>
           )}</SortableExercises>
+          {effortExercises.length > 0 && <><h2 className="workout-section-title">Retour au calme</h2><div className="workout-calm">Respiration lente, étirements légers et hydratation.</div></>}
         </section>}
         <ErrorMessage>{error}</ErrorMessage>
         <div className="program-builder-actions">
@@ -1489,6 +1548,34 @@ function ProgramCategoryDialog({ category, onClose, onSave }) {
           <button type="submit" className="button primary">{category ? 'Enregistrer' : 'Créer le dossier'}</button>
         </div>
       </form>
+    </div>
+  );
+}
+
+function ExerciseDetailScreen() {
+  const navigate = useNavigate();
+  const location = useLocation();
+  const exercise = location.state?.exercise;
+  if (!exercise) return <div className="page-stack"><PageTitle>Exercice</PageTitle><Empty>Aucun exercice sélectionné.</Empty></div>;
+  const icon = exerciseIconName(exercise);
+  const reps = exercise.rep_range || exercise.reps || '8';
+  return (
+    <div className="page-stack exercise-detail-page">
+      <header className="training-level-header">
+        <button type="button" className="training-back-button" aria-label="Retour à la séance" onClick={() => navigate(-1)}><Icon name="back" size={21} /></button>
+        <span>{exercise.name}</span>
+      </header>
+      <div className="exercise-detail-visual"><Icon name={icon} size={120} /></div>
+      <h1 className="exercise-detail-title">{exercise.name}</h1>
+      <div className="exercise-detail-pills">
+        <span>{exercise.sets || 3} séries</span>
+        <span>{reps} répétitions</span>
+        <span>{exercise.muscle_group || 'Full Body'}</span>
+      </div>
+      <p className="exercise-detail-description">{exerciseDescription(exercise)}</p>
+      <h2>Description</h2>
+      <ol className="exercise-steps">{exerciseSteps(exercise).map((step, index) => <li key={step}><span>{index + 1}</span><p>{step}</p></li>)}</ol>
+      <button type="button" className="button primary wide exercise-detail-start" onClick={() => navigate('/workout', { state: location.state?.workoutState })}><Icon name="play" size={18} /> Commencer l’exercice</button>
     </div>
   );
 }
@@ -1566,24 +1653,54 @@ function WorkoutSessionScreen() {
     const list = exerciseCatalog.filter((item) => `${item.name} ${item.muscle_group}`.toLowerCase().includes(filter.toLowerCase()));
     return <div className="page-stack"><PageTitle action={<button className="button secondary" onClick={() => setShowLibrary(false)}><ArrowLeft size={16} /> Retour</button>}>Ajouter un exercice</PageTitle><label className="search-field"><Search size={18} /><input value={filter} onChange={(event) => setFilter(event.target.value)} placeholder="Rechercher" /></label>{list.map((item) => <button key={item.id} className="exercise-row clickable" onClick={() => addExercise(item)}><Dumbbell size={18} /><span className="exercise-info"><b>{item.name}</b><small>{item.description ? `${item.muscle_group} · ${item.description}` : item.muscle_group}</small></span><Plus size={18} /></button>)}</div>;
   }
+  const workoutState = {
+    title,
+    programName: state?.programName,
+    plannedDuration: state?.plannedDuration,
+    sessionName: state?.sessionName,
+    equipment: state?.equipment,
+    difficulty: state?.difficulty,
+    exercises: exercises.map(({ sets, ...exercise }) => ({ ...exercise, sets: sets?.length || 3, reps: sets?.[0]?.reps || 8 })),
+  };
+  const openExerciseDetail = (exercise) => navigate('/exercise', {
+    state: {
+      exercise,
+      workoutState,
+    },
+  });
+  const warmupExercise = exercises[0];
+  const effortExercises = exercises.slice(1);
   return (
-    <div className="page-stack">
-      <PageTitle detail={state?.plannedDuration ? `Durée cible : ${state.plannedDuration} min · ${state.programName}` : undefined} action={<span className="timer-badge"><Timer size={17} /> {elapsed}</span>}>{title}</PageTitle>
-      <div className="info-banner"><Sparkles size={17} /> Les poids suggérés s’affichent selon vos 1RM et la formule Epley.</div>
-      <SortableExercises items={exercises} onChange={setExercises}>{(exercise, exerciseIndex) => (
-        <Card key={`${exercise.id}-${exercise.name}-${exerciseIndex}`}>
-          <div className="section-heading"><div><h2>{exercise.name}</h2><small className="exercise-rest">{exercise.sets.length} séries · repos {exercise.sets[0]?.rest_seconds || 90} s</small></div><button className="icon-button" aria-label="Retirer l’exercice" onClick={() => setExercises((current) => current.filter((_, index) => index !== exerciseIndex))}><X size={17} /></button></div>
-          <div className="set-head"><span>Série</span><span>Poids (lbs)</span><span>Rép.</span><span /></div>
-          {exercise.sets.map((set, setIndex) => {
-            const suggestion = suggestedWeight(exercise.name, profile, Number(set.reps) || 8);
-            return <div className="set-row" key={set.set_number}><span>{set.set_number}</span><input type="number" min="0" step="2.5" value={set.weight} onChange={(event) => updateSet(exerciseIndex, setIndex, 'weight', event.target.value)} placeholder={suggestion ? `${suggestion}` : '—'} /><input type="number" min="1" value={set.reps} onChange={(event) => updateSet(exerciseIndex, setIndex, 'reps', event.target.value)} /><button className="icon-button" aria-label="Valider la série" onClick={() => updateSet(exerciseIndex, setIndex, 'weight', set.weight || String(suggestion || ''))}><Check size={17} /></button></div>;
-          })}
-          <button className="link-button" onClick={() => setExercises((current) => current.map((item, index) => index === exerciseIndex ? { ...item, sets: [...item.sets, { set_number: item.sets.length + 1, weight: '', reps: '8' }] } : item))}><Plus size={15} /> Ajouter une série</button>
-        </Card>
+    <div className="page-stack workout-level-page">
+      <header className="training-level-header">
+        <button type="button" className="training-back-button" aria-label="Retour aux programmes" onClick={() => navigate('/train')}><Icon name="back" size={21} /></button>
+        <span>{title}</span>
+        <span className="timer-badge"><Timer size={16} /> {elapsed}</span>
+      </header>
+      <div className="workout-level-title">
+        <p>{state?.programName || 'Séance libre'}</p>
+        <h1>{state?.sessionName || title}</h1>
+      </div>
+      <div className="workout-metadata">
+        <span><Icon name="dumbbell" size={16} /><small>Type</small><b>Ensemble</b></span>
+        <span><small>Difficulté</small><b>{state?.difficulty || 'Facile'}</b></span>
+        <span><small>Temps</small><b>{state?.plannedDuration || Math.max(1, Math.round(seconds / 60))} min</b></span>
+        <span><small>Partie</small><b>1/{Math.max(1, Math.ceil(exercises.length / 3))}</b></span>
+      </div>
+      <div className="workout-equipment"><small>Équipement</small><span><Icon name="barbell" size={17} /> {state?.equipment || 'Banc'}</span></div>
+      {warmupExercise && <><h2 className="workout-section-title">Échauffement</h2><button type="button" className="workout-exercise-row" onClick={() => openExerciseDetail(warmupExercise)}><span className="workout-exercise-icon"><Icon name={exerciseIconName(warmupExercise)} size={38} /></span><span className="workout-exercise-copy"><b>{warmupExercise.name}</b><small>{warmupExercise.sets.length} séries · {warmupExercise.sets[0]?.reps || 8} répétitions</small></span><span className="workout-exercise-action"><Icon name="arrow" size={18} /></span></button></>}
+      <h2 className="workout-section-title">Effort principal</h2>
+      <SortableExercises items={effortExercises} onChange={setExercises}>{(exercise, exerciseIndex) => (
+        <button type="button" className="workout-exercise-row" key={`${exercise.id}-${exercise.name}-${exerciseIndex}`} onClick={() => openExerciseDetail(exercise)}>
+          <span className="workout-exercise-icon"><Icon name={exerciseIconName(exercise)} size={38} /></span>
+          <span className="workout-exercise-copy"><b>{exercise.name}</b><small>{exercise.sets.length} séries · {exercise.sets[0]?.reps || exercise.reps || 8} répétitions</small></span>
+          <span className="workout-exercise-action"><Icon name="arrow" size={18} /></span>
+        </button>
       )}</SortableExercises>
-      <button className="button secondary wide" onClick={() => setShowLibrary(true)}><Plus size={17} /> Ajouter un exercice</button>
+      <button className="button secondary wide" onClick={() => setShowLibrary(true)}><Icon name="plus" size={17} /> Ajouter un exercice</button>
       <ErrorMessage>{error}</ErrorMessage>
-      <button className="button primary wide" disabled={busy || !exercises.length} onClick={save}>{busy ? 'Enregistrement…' : 'Terminer et enregistrer'}</button>
+      <button className="button primary wide workout-save-button" disabled={busy || !exercises.length} onClick={save}><Icon name="record" size={18} /> {busy ? 'Enregistrement…' : 'Enregistrer'}</button>
+      <p className="workout-save-disclaimer">Une fois enregistrée, cette séance sera ajoutée à votre journal d’entraînement.</p>
     </div>
   );
 }
