@@ -12,7 +12,7 @@ import {
 import { supabase } from './lib/supabase';
 import { useAuthStore } from './lib/authStore';
 import { asUuidOrNull } from './lib/ids';
-import { estimatedOneRm, isLatestSession, workoutRecommendation } from './lib/strength';
+import { estimatedOneRm, isLatestSession, recommendationForSet, referenceForSet, resetWorkoutExercise, resolveWorkoutSet, toggleWorkoutSet } from './lib/strength';
 import { isStoredMedia, MEDIA_URL_REFRESH_MS, resolveMediaUrl, uploadMedia } from './lib/media';
 import { PostSocialProvider, usePostSocial } from './lib/postSocial';
 import { MentionInput, SocialText } from './lib/SocialText';
@@ -1570,25 +1570,58 @@ function ProgramCategoryDialog({ category, onClose, onSave }) {
 }
 
 const workoutDrafts = new Map();
+const completedWorkoutDrafts = new Set();
+const completedWorkoutKey = (draftId) => `axia-completed-workout:${draftId}`;
+
+function isCompletedWorkout(draftId) {
+  if (!draftId) return false;
+  if (completedWorkoutDrafts.has(draftId)) return true;
+  try {
+    return sessionStorage.getItem(completedWorkoutKey(draftId)) === '1';
+  } catch (error) {
+    console.error('Impossible de vérifier la séance terminée.', error);
+    return false;
+  }
+}
 
 function ExerciseDetailScreen() {
   const navigate = useNavigate();
   const location = useLocation();
+  const profile = useAuthStore((state) => state.profile);
   const exercise = location.state?.exercise;
   const [sets, setSets] = useState(() => Array.isArray(exercise?.sets) ? exercise.sets.map((set) => ({ ...set })) : []);
   const [seconds, setSeconds] = useState(0);
   const [running, setRunning] = useState(false);
+  const [journalError, setJournalError] = useState('');
   const updateJournal = (index, field, value) => {
     const next = sets.map((item, position) => position === index ? { ...item, [field]: value } : item);
-    setSets(next);
-    const workout = location.state?.workoutState;
+    const originalWorkout = location.state?.workoutState;
+    const workout = workoutDrafts.get(originalWorkout?.draftId) || originalWorkout;
     const exerciseIndex = location.state?.exerciseIndex;
     if (workout?.draftId && Number.isInteger(exerciseIndex)) {
+      const currentExercise = { ...workout.exercises[exerciseIndex], sets: next };
+      const reference = value !== '' ? referenceForSet(currentExercise, index, profile, workout.baseReferences?.[currentExercise.name]) : null;
+      if (reference) next[index].referenceUpdate = reference;
+      else delete next[index].referenceUpdate;
+      let updatedReferences = workout.updatedReferences || {};
+      if (reference) {
+        try {
+          const stored = JSON.parse(localStorage.getItem(exerciseReferencesStorageKey(profile.id)) || '{}');
+          if (!stored || typeof stored !== 'object' || Array.isArray(stored)) throw new Error('Références invalides.');
+          localStorage.setItem(exerciseReferencesStorageKey(profile.id), JSON.stringify({ ...stored, [currentExercise.name]: reference }));
+          updatedReferences = { ...updatedReferences, [currentExercise.name]: reference };
+          setJournalError('');
+        } catch (error) {
+          setJournalError(`Référence non enregistrée sur cet appareil : ${blankError(error)}`);
+        }
+      }
       workoutDrafts.set(workout.draftId, {
         ...workout,
+        updatedReferences,
         exercises: workout.exercises.map((item, position) => position === exerciseIndex ? { ...item, sets: next } : item),
       });
     }
+    setSets(next);
   };
   useEffect(() => {
     if (!running) return undefined;
@@ -1596,7 +1629,8 @@ function ExerciseDetailScreen() {
     return () => clearInterval(timer);
   }, [running]);
   const returnToWorkout = () => {
-    const workout = location.state?.workoutState;
+    const originalWorkout = location.state?.workoutState;
+    const workout = workoutDrafts.get(originalWorkout?.draftId) || originalWorkout;
     const index = location.state?.exerciseIndex;
     if (!workout || !Number.isInteger(index)) {
       navigate(-1);
@@ -1650,28 +1684,69 @@ function ExerciseDetailScreen() {
           <label>Poids (lbs)<input type="number" min="0" step="0.5" value={set.weight} onChange={(event) => updateJournal(index, 'weight', event.target.value)} /></label>
           <label>Répétitions<input type="number" min="1" value={set.reps} onChange={(event) => updateJournal(index, 'reps', event.target.value)} /></label>
         </div>) : <p className="muted">Aucune série à modifier pour cet exercice.</p>}
+        <ErrorMessage>{journalError}</ErrorMessage>
       </section>}
       <button type="button" className="button primary wide exercise-detail-start" onClick={returnToWorkout}>{location.state?.workoutState ? 'Terminer l’exercice' : 'Retour à la bibliothèque'}</button>
     </div>
   );
 }
 
-function SwipeableSet({ children, onDelete, label }) {
+function SwipeableSet({ children, onDelete, onToggle, done, label }) {
   const [open, setOpen] = useState(false);
-  const start = useRef(null);
-  return <div className="swipe-set" onTouchStart={(event) => {
-    const touch = event.touches[0];
-    start.current = { x: touch.clientX, y: touch.clientY };
-  }} onTouchEnd={(event) => {
-    if (!start.current) return;
-    const touch = event.changedTouches[0];
-    const dx = touch.clientX - start.current.x;
-    const dy = touch.clientY - start.current.y;
-    if (Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy)) setOpen(dx < 0);
-    start.current = null;
-  }} onTouchCancel={() => { start.current = null; }}>
-    <button type="button" className="swipe-set-delete" onClick={onDelete} tabIndex={open ? 0 : -1} aria-hidden={!open}>Suppr.</button>
-    <div className={`swipe-set-content ${open ? 'open' : ''}`}>{children}
+  const [offset, setOffset] = useState(null);
+  const root = useRef(null);
+  const gesture = useRef(null);
+  const begin = (x, y) => { gesture.current = { x, y, open, horizontal: false, delta: 0 }; };
+  const move = (x, y, event) => {
+    const current = gesture.current;
+    if (!current) return;
+    const dx = x - current.x;
+    const dy = y - current.y;
+    if (!current.horizontal && Math.abs(dx) > 8 && Math.abs(dx) > Math.abs(dy)) current.horizontal = true;
+    if (!current.horizontal) return;
+    if (event.cancelable) event.preventDefault();
+    current.delta = dx;
+    setOffset(Math.max(-72, Math.min(72, (current.open ? -72 : 0) + dx)));
+  };
+  const moveRef = useRef(move);
+  moveRef.current = move;
+  useEffect(() => {
+    const element = root.current;
+    const onMove = (event) => {
+      if (event.touches.length === 1) moveRef.current(event.touches[0].clientX, event.touches[0].clientY, event);
+    };
+    element.addEventListener('touchmove', onMove, { passive: false });
+    return () => element.removeEventListener('touchmove', onMove);
+  }, []);
+  const finish = () => {
+    const current = gesture.current;
+    if (current?.horizontal) {
+      if (current.delta <= -55) setOpen(true);
+      else if (current.delta >= 55) {
+        setOpen(false);
+        if (!current.open) onToggle();
+      }
+    }
+    gesture.current = null;
+    setOffset(null);
+  };
+  const cancel = () => { gesture.current = null; setOffset(null); };
+  const position = offset ?? (open ? -72 : 0);
+  return <div ref={root} className={`swipe-set ${position > 0 ? 'dragging-right' : ''} ${offset !== null && position < 0 ? 'dragging-left' : ''} ${open ? 'swiped-left' : ''}`}
+    onTouchStart={(event) => { if (event.touches.length === 1) begin(event.touches[0].clientX, event.touches[0].clientY); }}
+    onTouchEnd={finish} onTouchCancel={cancel}
+    onPointerDown={(event) => {
+      if (event.pointerType !== 'mouse' || event.button !== 0 || event.target.closest('button,input,label')) return;
+      begin(event.clientX, event.clientY);
+      event.currentTarget.setPointerCapture(event.pointerId);
+    }}
+    onPointerMove={(event) => { if (event.pointerType === 'mouse') move(event.clientX, event.clientY, event); }}
+    onPointerUp={(event) => { if (event.pointerType === 'mouse') finish(); }}
+    onPointerCancel={cancel}>
+    <span className="swipe-right-bg" aria-hidden="true">✓ Fait</span>
+    <button type="button" className="swipe-left-bg" onClick={onDelete} tabIndex={open ? 0 : -1} aria-hidden={!open}>Suppr.</button>
+    <div className={`swipe-set-content ${done ? 'done' : ''}`} style={{ transform: `translateX(${position}px)`, transition: offset === null ? undefined : 'none' }}>{children}
+      <button type="button" className={`icon-button set-done-button ${done ? 'done' : ''}`} aria-label={done ? 'Annuler la validation de la série' : 'Marquer la série comme faite'} aria-pressed={done} onClick={onToggle}><Check size={17} /></button>
       <button type="button" className="icon-button destructive-icon" aria-label={label} onClick={onDelete}><Trash2 size={16} /></button>
     </div>
   </div>;
@@ -1682,9 +1757,11 @@ function WorkoutSessionScreen() {
   const { state } = useLocation();
   const profile = useAuthStore((store) => store.profile);
   const title = state?.title || 'Séance libre';
-  const draftId = useRef(state?.draftId || crypto.randomUUID()).current;
-  const [exercises, setExercises] = useState(() => (workoutDrafts.get(draftId)?.exercises || state?.exercises || []).map(createWorkoutExercise));
-  const [seconds, setSeconds] = useState(() => Number(workoutDrafts.get(draftId)?.seconds ?? state?.seconds) || 0);
+  const completed = useRef(isCompletedWorkout(state?.draftId)).current;
+  const draftId = useRef(completed ? crypto.randomUUID() : state?.draftId || crypto.randomUUID()).current;
+  const [exercises, setExercises] = useState(() => (workoutDrafts.get(draftId)?.exercises || state?.exercises || [])
+    .map(createWorkoutExercise).map((exercise) => completed ? resetWorkoutExercise(exercise) : exercise));
+  const [seconds, setSeconds] = useState(() => completed ? 0 : Number(workoutDrafts.get(draftId)?.seconds ?? state?.seconds) || 0);
   const [showLibrary, setShowLibrary] = useState(false);
   const [filter, setFilter] = useState('');
   const [busy, setBusy] = useState(false);
@@ -1699,6 +1776,12 @@ function WorkoutSessionScreen() {
       return {};
     }
   });
+  const [baseReferences, setBaseReferences] = useState(() => (
+    !completed && (workoutDrafts.get(draftId)?.baseReferences || state?.baseReferences) || references
+  ));
+  const [updatedReferences, setUpdatedReferences] = useState(() => (
+    !completed && (workoutDrafts.get(draftId)?.updatedReferences || state?.updatedReferences) || {}
+  ));
   useEffect(() => {
     const timer = setInterval(() => setSeconds((value) => value + 1), 1000);
     return () => clearInterval(timer);
@@ -1714,8 +1797,35 @@ function WorkoutSessionScreen() {
     setShowLibrary(false);
   };
   const updateSet = (exerciseIndex, setIndex, field, value) => {
+    const exercise = exercises[exerciseIndex];
+    const nextSets = exercise.sets.map((set, position) => position !== setIndex ? set : { ...set, [field]: value });
+    const nextExercise = { ...exercise, sets: nextSets };
+    const reference = value !== '' ? referenceForSet(nextExercise, setIndex, profile, baseReferences[exercise.name]) : null;
+    if (reference) nextSets[setIndex].referenceUpdate = reference;
+    else delete nextSets[setIndex].referenceUpdate;
+    setExercises((current) => current.map((item, index) => index === exerciseIndex ? nextExercise : item));
+    if (reference) {
+      const nextReferences = { ...references, [exercise.name]: reference };
+      setReferences(nextReferences);
+      try {
+        localStorage.setItem(exerciseReferencesStorageKey(profile.id), JSON.stringify(nextReferences));
+        setUpdatedReferences((current) => ({ ...current, [exercise.name]: reference }));
+        setError('');
+      } catch (saveError) {
+        setUpdatedReferences((current) => {
+          const updated = { ...current };
+          delete updated[exercise.name];
+          return updated;
+        });
+        setError(`Référence non enregistrée sur cet appareil : ${blankError(saveError)}`);
+      }
+    }
+  };
+  const toggleSet = (exerciseIndex, setIndex) => {
     setExercises((current) => current.map((exercise, index) => index !== exerciseIndex ? exercise : ({
-      ...exercise, sets: exercise.sets.map((set, position) => position !== setIndex ? set : { ...set, [field]: value }),
+      ...exercise,
+      sets: exercise.sets.map((set, position) => position === setIndex
+        ? toggleWorkoutSet(exercise, setIndex, profile, baseReferences[exercise.name]) : set),
     })));
   };
   const deleteSet = (exerciseIndex, setIndex) => {
@@ -1734,6 +1844,19 @@ function WorkoutSessionScreen() {
     try {
       localStorage.setItem(exerciseReferencesStorageKey(profile.id), JSON.stringify(next));
       setReferences(next);
+      setBaseReferences((current) => {
+        const updated = { ...current };
+        delete updated[exercise.name];
+        return updated;
+      });
+      setUpdatedReferences((current) => {
+        const updated = { ...current };
+        delete updated[exercise.name];
+        return updated;
+      });
+      setExercises((current) => current.map((item) => item.name !== exercise.name ? item : ({
+        ...item, sets: item.sets.map(({ referenceUpdate, ...set }) => set),
+      })));
       setError('');
     } catch (saveError) {
       setError(blankError(saveError));
@@ -1745,14 +1868,12 @@ function WorkoutSessionScreen() {
       setError('Le profil connecté ne possède pas un identifiant valide.');
       return;
     }
-    const resolved = exercises.flatMap((exercise, exerciseOrder) => exercise.sets.map((set) => {
-      const recommendation = workoutRecommendation(exercise, profile, references[exercise.name], set.reps);
-      const weight = set.weight === '' ? recommendation.weight : Number(set.weight);
-      const reps = set.reps === '' ? recommendation.reps : Number(set.reps);
-      return { exercise, exerciseOrder, set, weight, reps };
+    const resolved = exercises.flatMap((exercise, exerciseOrder) => exercise.sets.map((set, setIndex) => {
+      const values = resolveWorkoutSet(exercise, setIndex, profile, baseReferences[exercise.name]);
+      return { exercise, exerciseOrder, set, ...values };
     }));
     if (!resolved.length) { setError('Ajoutez au moins une série.'); return; }
-    const invalid = resolved.find((row) => !(row.weight > 0) || !Number.isInteger(row.reps) || row.reps <= 0);
+    const invalid = resolved.find((row) => !Number.isFinite(row.weight) || row.weight <= 0 || !Number.isInteger(row.reps) || row.reps <= 0);
     if (invalid) {
       setError(`Vérifiez le poids et les répétitions de « ${invalid.exercise.name} », série ${invalid.set.set_number}.`);
       return;
@@ -1779,18 +1900,14 @@ function WorkoutSessionScreen() {
         reps,
       })));
       if (setsError) throw setsError;
-      const nextReferences = { ...references };
-      resolved.forEach(({ exercise, set, weight, reps }) => {
-        if (set.weight !== '' || set.reps !== '') nextReferences[exercise.name] = { weight, reps };
-      });
+      completedWorkoutDrafts.add(draftId);
       try {
-        localStorage.setItem(exerciseReferencesStorageKey(profile.id), JSON.stringify(nextReferences));
+        sessionStorage.setItem(completedWorkoutKey(draftId), '1');
       } catch (storageError) {
-        console.error('Impossible de conserver les recommandations.', storageError);
-        window.alert('Séance enregistrée, mais les recommandations locales n’ont pas pu être mises à jour.');
+        console.error('Impossible de conserver la réinitialisation de la séance.', storageError);
       }
       workoutDrafts.delete(draftId);
-      navigate('/me');
+      navigate('/me', { replace: true, state: { workoutNotice: 'Séance enregistrée — séries réinitialisées' } });
     } catch (saveError) {
       if (workoutId) await supabase.from('workouts').delete().eq('id', workoutId);
       setError(blankError(saveError));
@@ -1811,6 +1928,8 @@ function WorkoutSessionScreen() {
     draftId,
     seconds,
     exercises,
+    baseReferences,
+    updatedReferences,
   };
   const openExerciseDetail = (exercise, exerciseIndex) => {
     workoutDrafts.set(draftId, workoutState);
@@ -1844,18 +1963,19 @@ function WorkoutSessionScreen() {
             <span className="workout-exercise-action"><Icon name="arrow" size={18} /></span>
           </button>
           {exercise.sets.map((set, setIndex) => {
-            const recommendation = workoutRecommendation(exercise, profile, references[exercise.name], set.reps);
-            return <SwipeableSet key={set.id} label={`Supprimer la série ${setIndex + 1} de ${exercise.name}`} onDelete={() => deleteSet(exerciseIndex, setIndex)}><div className="workout-set-entry">
+            const recommendation = recommendationForSet(exercise, setIndex, profile, baseReferences[exercise.name]);
+            return <SwipeableSet key={set.id} done={Boolean(set.done)} onToggle={() => toggleSet(exerciseIndex, setIndex)} label={`Supprimer la série ${setIndex + 1} de ${exercise.name}`} onDelete={() => deleteSet(exerciseIndex, setIndex)}><div className="workout-set-entry">
             <span>Série {setIndex + 1}</span>
             <label>Poids (lbs)<input type="number" min="0" step="0.5" placeholder={recommendation.weight ? `${recommendation.weight} (recommandé)` : 'À saisir'} value={set.weight} onChange={(event) => updateSet(exerciseIndex, setIndex, 'weight', event.target.value)} /></label>
             <label>Répétitions<input type="number" min="1" placeholder={`${recommendation.reps} (recommandé)`} value={set.reps} onChange={(event) => updateSet(exerciseIndex, setIndex, 'reps', event.target.value)} /></label>
           </div></SwipeableSet>;})}
+          {updatedReferences[exercise.name] && <p className="workout-reference-notice" role="status">Poids de référence mis à jour : {updatedReferences[exercise.name].weight} lbs × {updatedReferences[exercise.name].reps} reps — appliqué aux séries suivantes et aux prochaines séances.</p>}
           <div className="workout-set-actions"><button type="button" className="link-button" onClick={() => addSet(exerciseIndex)}>+ Ajouter une série</button>{references[exercise.name] && <button type="button" className="link-button" onClick={() => resetReference(exercise)}>Réinitialiser la référence</button>}</div>
         </div>
       )}</SortableExercises>
       <button className="button secondary wide" onClick={() => setShowLibrary(true)}><Icon name="plus" size={17} /> Ajouter un exercice</button>
       <ErrorMessage>{error}</ErrorMessage>
-      <button className="button primary wide workout-save-button" disabled={busy || !exercises.length} onClick={save}><Icon name="record" size={18} /> {busy ? 'Enregistrement…' : 'Enregistrer'}</button>
+      <button className="button primary wide workout-save-button" disabled={busy || !exercises.length} onClick={save}><Icon name="record" size={18} /> {busy ? 'Enregistrement…' : 'Terminer et enregistrer'}</button>
       <p className="workout-save-disclaimer">Une fois enregistrée, cette séance sera ajoutée à votre journal d’entraînement.</p>
     </div>
   );
@@ -1936,6 +2056,7 @@ function useStrengthHistory(userId, profile) {
 }
 
 function YouScreen() {
+  const location = useLocation();
   const profile = useAuthStore((state) => state.profile);
   const refreshProfile = useAuthStore((state) => state.refreshProfile);
   const signOut = useAuthStore((state) => state.signOut);
@@ -1949,6 +2070,7 @@ function YouScreen() {
   const [followers, setFollowers] = useState(0);
   const [following, setFollowing] = useState(0);
   const [error, setError] = useState('');
+  const [workoutNotice] = useState(location.state?.workoutNotice || '');
   const [avatarBusy, setAvatarBusy] = useState(false);
   const [bmiOpen, setBmiOpen] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -2052,6 +2174,7 @@ function YouScreen() {
   return (
     <div className="page-stack">
       <PageTitle action={<Link className="icon-button" to="/integrations" aria-label="Réglages"><Settings size={19} /></Link>}>Profil</PageTitle>
+      {workoutNotice && <p className="success" role="status">{workoutNotice}</p>}
       <Card className="profile-card">
         <Avatar src={profile.avatar_url} name={profile.display_name} size={76} />
         <div className="profile-main">

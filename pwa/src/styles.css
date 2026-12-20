@@ -432,13 +432,22 @@ label.stack, .stack label { display: flex; flex-direction: column; gap: 7px; col
 .workout-set-entry input { width: 100%; min-width: 0; }
 .workout-level-page { overscroll-behavior-x: contain; }
 .swipe-set { position: relative; overflow: hidden; border-radius: 10px; touch-action: pan-y; overscroll-behavior-x: contain; }
-.swipe-set-delete { position: absolute; inset: 0 0 0 auto; width: 72px; border: 0; color: #fff; background: #c9283e; font-weight: 700; cursor: pointer; }
-.swipe-set-content { position: relative; display: flex; align-items: end; gap: 4px; background: var(--bg); transition: transform .2s ease; }
-.swipe-set-content.open { transform: translateX(-72px); }
+.swipe-right-bg, .swipe-left-bg { position: absolute; top: 0; bottom: 0; width: 72px; display: grid; place-items: center; border: 0; color: #fff; opacity: 0; transition: opacity .2s ease; font-size: 12px; font-weight: 700; }
+.swipe-right-bg { left: 0; background: #22c55e; }
+.swipe-left-bg { right: 0; background: #c9283e; cursor: pointer; pointer-events: none; }
+.dragging-right .swipe-right-bg, .dragging-left .swipe-left-bg, .swiped-left .swipe-left-bg { opacity: 1; }
+.swiped-left .swipe-left-bg { pointer-events: auto; }
+.swipe-set-content { position: relative; display: flex; align-items: end; gap: 4px; border: 1px solid transparent; border-radius: 10px; background: #0a1628; transition: transform .2s ease; }
+.swipe-set-content.done { border-color: #22c55e55; background: #07101d; }
+.swipe-set-content.done .workout-set-entry > span, .swipe-set-content.done .workout-set-entry label, .swipe-set-content.done .workout-set-entry input { text-decoration: line-through; }
+.swipe-set-content.done .workout-set-entry input { background: #050b14; }
 .swipe-set-content .workout-set-entry { flex: 1; min-width: 0; }
 .swipe-set-content > .icon-button { flex: 0 0 30px; margin-bottom: 5px; }
+.set-done-button { color: #7489a8; }
+.set-done-button.done { color: #22c55e; }
 .workout-set-entry input::placeholder { color: rgb(109 166 255 / 70%); opacity: 1; }
 .workout-set-actions { display: flex; flex-wrap: wrap; justify-content: space-between; }
+.workout-reference-notice { margin: 8px 0 0; color: #9dc2ff; font-size: 11px; line-height: 1.5; }
 .sortable-exercise + .sortable-exercise { margin-top: 12px; }
 .bmi-card { color: inherit; cursor: pointer; }
 .streak-card { display: flex; align-items: center; gap: 8px; padding: 12px 17px; font-size: 14px; }

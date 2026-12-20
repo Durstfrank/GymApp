@@ -31,6 +31,46 @@ export function workoutRecommendation(exercise, profile, reference, reps) {
   };
 }
 
+export function recommendationForSet(exercise, setIndex, profile, baseReference) {
+  const prior = exercise.sets.slice(0, setIndex).reverse().find((set) => set.referenceUpdate);
+  return workoutRecommendation(exercise, profile, prior?.referenceUpdate || baseReference, exercise.sets[setIndex]?.reps);
+}
+
+export function resolveWorkoutSet(exercise, setIndex, profile, baseReference) {
+  const set = exercise.sets[setIndex];
+  const recommendation = recommendationForSet(exercise, setIndex, profile, baseReference);
+  return {
+    weight: set.weight === '' ? recommendation.weight : Number(set.weight),
+    reps: set.reps === '' ? recommendation.reps : Number(set.reps),
+  };
+}
+
+export function referenceForSet(exercise, setIndex, profile, baseReference) {
+  const set = exercise.sets[setIndex];
+  const values = resolveWorkoutSet(exercise, setIndex, profile, baseReference);
+  return (set.weight !== '' || set.reps !== '') && Number.isFinite(values.weight) && values.weight > 0
+    && Number.isInteger(values.reps) && values.reps > 0 ? values : null;
+}
+
+export function toggleWorkoutSet(exercise, setIndex, profile, baseReference) {
+  const set = exercise.sets[setIndex];
+  if (set.done) return { ...set, done: false };
+  const values = resolveWorkoutSet(exercise, setIndex, profile, baseReference);
+  return {
+    ...set,
+    done: true,
+    weight: set.weight === '' && values.weight > 0 ? String(values.weight) : set.weight,
+    reps: set.reps === '' && values.reps > 0 ? String(values.reps) : set.reps,
+  };
+}
+
+export function resetWorkoutExercise(exercise) {
+  return {
+    ...exercise,
+    sets: exercise.sets.map(({ referenceUpdate, done, ...set }) => ({ ...set, weight: '', reps: '' })),
+  };
+}
+
 export function isLatestSession(workout, program, session) {
   if (!workout) return false;
   return workout.title === `${program.name} · ${session.name}`
