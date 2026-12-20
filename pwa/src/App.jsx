@@ -1750,7 +1750,7 @@ function ExerciseDetailScreen() {
   );
 }
 
-function SwipeableSet({ children, onDelete, onToggle, done, label }) {
+function SwipeableSet({ children, onDelete, onToggle, done }) {
   const [open, setOpen] = useState(false);
   const [offset, setOffset] = useState(null);
   const root = useRef(null);
@@ -1804,10 +1804,7 @@ function SwipeableSet({ children, onDelete, onToggle, done, label }) {
     onPointerCancel={cancel}>
     <span className="swipe-right-bg" aria-hidden="true">✓ Fait</span>
     <button type="button" className="swipe-left-bg" onClick={onDelete} tabIndex={open ? 0 : -1} aria-hidden={!open}>Suppr.</button>
-    <div className={`swipe-set-content ${done ? 'done' : ''}`} style={{ transform: `translateX(${position}px)`, transition: offset === null ? undefined : 'none' }}>{children}
-      <button type="button" className={`icon-button set-done-button ${done ? 'done' : ''}`} aria-label={done ? 'Annuler la validation de la série' : 'Marquer la série comme faite'} aria-pressed={done} onClick={onToggle}><Check size={17} /></button>
-      <button type="button" className="icon-button destructive-icon" aria-label={label} onClick={onDelete}><Trash2 size={16} /></button>
-    </div>
+    <div className={`swipe-set-content ${done ? 'done' : ''}`} style={{ transform: `translateX(${position}px)`, transition: offset === null ? undefined : 'none' }}>{children}</div>
   </div>;
 }
 
@@ -1854,6 +1851,10 @@ function WorkoutSessionScreen() {
       }]);
     }
     setShowLibrary(false);
+  };
+  const deleteExercise = (exerciseIndex) => {
+    if (!window.confirm('Supprimer cet exercice de la séance ?')) return;
+    setExercises((current) => current.filter((_, index) => index !== exerciseIndex));
   };
   const updateSet = (exerciseIndex, setIndex, field, value) => {
     const exercise = exercises[exerciseIndex];
@@ -2016,15 +2017,18 @@ function WorkoutSessionScreen() {
       <h2 className="workout-section-title">Exercices</h2>
       <SortableExercises items={exercises} onChange={setExercises}>{(exercise, exerciseIndex) => (
         <div key={`${exercise.id}-${exercise.name}-${exerciseIndex}`}>
-          <button type="button" className="workout-exercise-row" onClick={() => openExerciseDetail(exercise, exerciseIndex)}>
-            <span className="workout-exercise-icon"><Icon name={exerciseIconName(exercise)} size={38} /></span>
-            <span className="workout-exercise-copy"><b>{exercise.name}</b><small>{exercise.sets.length} séries · {exercise.sets[0]?.reps || exercise.reps || 8} répétitions</small></span>
-            <span className="workout-exercise-action"><Icon name="arrow" size={18} /></span>
-          </button>
+          <div className="workout-exercise-row">
+            <button type="button" className="workout-exercise-open" onClick={() => openExerciseDetail(exercise, exerciseIndex)}>
+              <span className="workout-exercise-icon"><Icon name={exerciseIconName(exercise)} size={28} /></span>
+              <span className="workout-exercise-copy"><b>{exercise.name}</b><small>{exercise.sets.length} séries · {exercise.sets[0]?.reps || exercise.reps || 8} répétitions</small></span>
+            </button>
+            <button type="button" className="workout-exercise-delete" aria-label={`Supprimer ${exercise.name} de la séance`} onClick={() => deleteExercise(exerciseIndex)}><Trash2 size={17} /></button>
+            <button type="button" className="workout-exercise-action" aria-label={`Ouvrir ${exercise.name}`} onClick={() => openExerciseDetail(exercise, exerciseIndex)}><Icon name="arrow" size={18} /></button>
+          </div>
           {exercise.sets.map((set, setIndex) => {
             const recommendation = recommendationForSet(exercise, setIndex, profile, baseReferences[exercise.name]);
-            return <SwipeableSet key={set.id} done={Boolean(set.done)} onToggle={() => toggleSet(exerciseIndex, setIndex)} label={`Supprimer la série ${setIndex + 1} de ${exercise.name}`} onDelete={() => deleteSet(exerciseIndex, setIndex)}><div className="workout-set-entry">
-            <span>Série {setIndex + 1}</span>
+            return <SwipeableSet key={set.id} done={Boolean(set.done)} onToggle={() => toggleSet(exerciseIndex, setIndex)} onDelete={() => deleteSet(exerciseIndex, setIndex)}><div className="workout-set-entry">
+            <span className="set-num">Série {setIndex + 1}</span>
             <label>Poids (lbs)<input type="number" min="0" step="0.5" placeholder={recommendation.weight ? `${recommendation.weight} (recommandé)` : 'À saisir'} value={set.weight} onChange={(event) => updateSet(exerciseIndex, setIndex, 'weight', event.target.value)} /></label>
             <label>Répétitions<input type="number" min="1" placeholder={`${recommendation.reps} (recommandé)`} value={set.reps} onChange={(event) => updateSet(exerciseIndex, setIndex, 'reps', event.target.value)} /></label>
           </div></SwipeableSet>;})}
