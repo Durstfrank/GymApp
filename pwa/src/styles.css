@@ -230,10 +230,23 @@ label.stack, .stack label { display: flex; flex-direction: column; gap: 7px; col
 .destructive-icon { color: #ff8290; }
 .program-custom-badge, .program-recommended-badge { width: fit-content; padding: 4px 7px; border-radius: 999px; color: #9dc2ff; background: rgb(30 111 255 / 14%); font-size: 10px; font-weight: 700; }
 .program-session-list { display: flex; flex-direction: column; gap: 8px; padding-top: 8px; }
-.program-session { display: flex; flex-direction: column; gap: 7px; padding: 11px; border: 1px solid var(--border); border-radius: 12px; background: #0f1d32; }
-.program-session > div { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.program-session small, .exercise-rest { color: var(--muted); font-size: 11px; }
-.program-session p { margin: 0; color: #cfdbed; font-size: 11px; line-height: 1.5; }
+.session-wrap { position: relative; overflow: hidden; border-radius: 12px; touch-action: pan-y; overscroll-behavior-x: contain; }
+.session-wrap.dragging { z-index: 3; box-shadow: 0 8px 24px #0009; }
+.session-wrap.dragging .session-card { border-color: #1e6fff; }
+.session-swipe-bg { position: absolute; inset: 0 0 0 auto; width: 110px; display: flex; justify-content: center; align-items: center; gap: 5px; background: #c9283e; color: #fff; font-size: 12px; font-weight: 700; opacity: 0; transition: opacity .2s ease; }
+.session-wrap.swiping .session-swipe-bg, .session-wrap.swiped .session-swipe-bg { opacity: 1; }
+.session-card { position: relative; display: flex; flex-direction: column; gap: 8px; padding: 11px; border: 1px solid var(--border); border-radius: 12px; background: #0f1d32; transition: transform .2s ease; }
+.session-header, .session-left, .session-actions { display: flex; align-items: center; gap: 7px; }
+.session-header { justify-content: space-between; }
+.session-left { min-width: 0; }
+.session-left b { overflow-wrap: anywhere; }
+.session-icon { width: 42px; height: 42px; flex: 0 0 42px; display: grid; place-items: center; border-radius: 10px; color: #8bb5ff; background: #1b3556; }
+.handle-btn { width: 26px; height: 30px; flex: 0 0 26px; display: grid; place-items: center; padding: 0; border: 0; color: #8ba3c7; background: transparent; cursor: grab; touch-action: none; }
+.handle-btn:active { cursor: grabbing; }
+.session-left .edit-btn { width: 28px; height: 30px; flex: 0 0 28px; }
+.session-name-input { min-width: 0; width: 140px; padding: 7px; border: 1px solid #1e6fff; border-radius: 8px; color: #fff; background: #0d1b30; }
+.session-card small, .exercise-rest { color: var(--muted); font-size: 11px; }
+.session-actions .button { flex: 1; }
 .program-detail-stats { display: flex; flex-wrap: wrap; gap: 8px; }
 .program-detail-stats span { padding: 9px 11px; border: 1px solid var(--border); border-radius: 10px; background: var(--card); font-size: 12px; }
 .latest-session-badge { padding: 5px 8px; border-radius: 999px; color: #6ee7b7; background: rgb(34 197 94 / 12%); font-size: 11px; font-weight: 700; }

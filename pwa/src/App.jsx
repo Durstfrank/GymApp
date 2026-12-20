@@ -12,7 +12,9 @@ import {
 import { supabase } from './lib/supabase';
 import { useAuthStore } from './lib/authStore';
 import { asUuidOrNull } from './lib/ids';
-import { estimatedOneRm, isLatestSession, recommendationForSet, referenceForSet, resetWorkoutExercise, resolveWorkoutSet, toggleWorkoutSet } from './lib/strength';
+import { estimatedOneRm, recommendationForSet, referenceForSet, resetWorkoutExercise, resolveWorkoutSet, toggleWorkoutSet } from './lib/strength';
+import { latestSessionId, nextSession, renameSession, withSessionIds } from './lib/programSessions';
+import { ProgramSessionList } from './components/ProgramSessionList';
 import { isStoredMedia, MEDIA_URL_REFRESH_MS, resolveMediaUrl, uploadMedia } from './lib/media';
 import { PostSocialProvider, usePostSocial } from './lib/postSocial';
 import { MentionInput, SocialText } from './lib/SocialText';
@@ -34,6 +36,7 @@ const exerciseFamilies = {
 };
 const customProgramsStorageKey = (userId) => `axia-custom-programs:${userId}`;
 const customProgramCategoriesStorageKey = (userId) => `axia-program-categories:${userId}`;
+const programSessionOverridesKey = (userId) => `axia-program-session-overrides:${userId}`;
 const activeProgramStorageKey = (userId) => `axia-active-program:${userId}`;
 const exerciseReferencesStorageKey = (userId) => `axia-exercise-references:${userId}`;
 const customProgramTypes = [
@@ -90,7 +93,7 @@ const isRecommendedProgramExercise = (exercise, type, selectedGroups = []) => {
 };
 const isValidCustomProgram = (program) => Boolean(
   program && program.is_custom === true && typeof program.id === 'string' && typeof program.name === 'string'
-  && Array.isArray(program.sessions) && program.sessions.length > 0
+  && Array.isArray(program.sessions)
   && program.sessions.every((session) => Array.isArray(session.exercises)
     && session.exercises.every((exercise) => typeof exercise.name === 'string' && exercise.name.length > 0)),
 );
@@ -102,10 +105,24 @@ function readCustomPrograms(userId) {
     if (!Array.isArray(parsed)) throw new Error('La liste des programmes enregistrés est invalide.');
     const valid = parsed.filter(isValidCustomProgram);
     if (valid.length !== parsed.length) console.warn('Des programmes locaux invalides ont été ignorés.');
-    return valid;
+    return valid.map(withSessionIds);
   } catch (error) {
     console.error('Impossible de charger les programmes personnalisés.', error);
     return [];
+  }
+}
+function readProgramSessionOverrides(userId) {
+  try {
+    const stored = JSON.parse(localStorage.getItem(programSessionOverridesKey(userId)) || '{}');
+    if (!stored || typeof stored !== 'object' || Array.isArray(stored)) throw new Error('Données de séances invalides.');
+    for (const value of Object.values(stored)) {
+      if (!value || !Array.isArray(value.sessions) || value.sessions.some((session) => !session || typeof session.id !== 'string'
+        || typeof session.name !== 'string' || !Array.isArray(session.exercises))) throw new Error('Données de séances invalides.');
+    }
+    return stored;
+  } catch (error) {
+    console.error('Impossible de charger les séances personnalisées.', error);
+    throw error;
   }
 }
 function readCustomProgramCategories(userId) {
@@ -1063,6 +1080,10 @@ function TrainScreen() {
   const [activeProgramId, setActiveProgramId] = useState(() => localStorage.getItem(activeProgramStorageKey(profile.id)) || profile.active_program_id || null);
   const [lastWorkout, setLastWorkout] = useState(null);
   const [customPrograms, setCustomPrograms] = useState(() => readCustomPrograms(profile.id));
+  const [sessionOverrides, setSessionOverrides] = useState(() => {
+    try { return readProgramSessionOverrides(profile.id); } catch { return null; }
+  });
+  const [sessionNotice, setSessionNotice] = useState('');
   const [categories, setCategories] = useState(() => readCustomProgramCategories(profile.id));
   const [selectedCategoryId, setSelectedCategoryId] = useState(null);
   const [showProgramActions, setShowProgramActions] = useState(false);
@@ -1070,6 +1091,11 @@ function TrainScreen() {
   const [categoryDialog, setCategoryDialog] = useState(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
+  useEffect(() => {
+    if (!sessionNotice) return undefined;
+    const timer = setTimeout(() => setSessionNotice(''), 3500);
+    return () => clearTimeout(timer);
+  }, [sessionNotice]);
   useEffect(() => {
     if (profile?.id) refreshProfile().catch((loadError) => setError(blankError(loadError)));
   }, [profile?.id, refreshProfile]);
@@ -1085,7 +1111,7 @@ function TrainScreen() {
   }, [loadExercises]);
   const loadLastWorkout = useCallback(async () => {
     const { data, error: workoutError } = await supabase.from('workouts')
-      .select('program_id,title,created_at').eq('user_id', profile.id)
+      .select('id,program_id,title,created_at').eq('user_id', profile.id)
       .order('created_at', { ascending: false }).limit(1).maybeSingle();
     if (workoutError) throw workoutError;
     setLastWorkout(data);
@@ -1099,6 +1125,7 @@ function TrainScreen() {
       event.detail.tasks.push(loadExercises());
       event.detail.tasks.push(loadLastWorkout());
       setCustomPrograms(readCustomPrograms(profile.id));
+      try { setSessionOverrides(readProgramSessionOverrides(profile.id)); } catch (loadError) { setError(blankError(loadError)); }
       setCategories(readCustomProgramCategories(profile.id));
     };
     window.addEventListener('axia:pull-refresh', refresh);
@@ -1109,7 +1136,9 @@ function TrainScreen() {
     (group === 'Tout' || exerciseFamilies[group]?.some((muscle) => muscle.toLowerCase() === item.muscle_group?.toLowerCase()))
     && item.name?.toLowerCase().includes(query.toLowerCase())
   )).sort((a, b) => Number(b.muscle_group === preferredMuscle) - Number(a.muscle_group === preferredMuscle)), [exercises, group, preferredMuscle, query]);
-  const allPrograms = useMemo(() => [...customPrograms, ...programs], [customPrograms]);
+  const allPrograms = useMemo(() => [...customPrograms, ...programs.map((program) => ({
+    ...withSessionIds(program), ...sessionOverrides?.[program.id],
+  }))], [customPrograms, sessionOverrides]);
   const visiblePrograms = useMemo(() => {
     let base = allPrograms;
     if (selectedCategoryId === null) base = allPrograms;
@@ -1249,6 +1278,27 @@ function TrainScreen() {
     !program.category_id || !categories.some((category) => category.id === program.category_id)
   )).length;
   const selectedProgram = allPrograms.find((program) => program.id === selectedProgramId);
+  const saveSessions = (sessions, notice, ignoredLatestWorkoutId = selectedProgram?.ignoredLatestWorkoutId) => {
+    if (!selectedProgram) return false;
+    try {
+      if (selectedProgram.is_custom) {
+        const updated = customPrograms.map((program) => program.id === selectedProgram.id ? { ...program, sessions, ignoredLatestWorkoutId } : program);
+        localStorage.setItem(customProgramsStorageKey(profile.id), JSON.stringify(updated));
+        setCustomPrograms(updated);
+      } else {
+        if (!sessionOverrides) throw new Error('Les séances enregistrées ne peuvent pas être chargées ; aucune modification n’a été effectuée.');
+        const updated = { ...sessionOverrides, [selectedProgram.id]: { sessions, ignoredLatestWorkoutId } };
+        localStorage.setItem(programSessionOverridesKey(profile.id), JSON.stringify(updated));
+        setSessionOverrides(updated);
+      }
+      setError('');
+      setSessionNotice(notice || '');
+      return true;
+    } catch (saveError) {
+      setError(blankError(saveError));
+      return false;
+    }
+  };
 
   if (loading) return <LoadingSkeleton />;
   if (selectedProgram && !showProgramBuilder) return <div className="page-stack">
@@ -1259,12 +1309,19 @@ function TrainScreen() {
     <h1>{selectedProgram.name}</h1>
     <p className="muted">{selectedProgram.description}</p>
     <div className="program-detail-stats"><span>{selectedProgram.sessions.length} séances</span><span>{selectedProgram.days_per_week} jours/semaine</span><span>{selectedProgram.sessions.reduce((sum, session) => sum + Number(session.duration_min || 0), 0)} min</span></div>
-    <h2>Séances</h2>
-    <div className="program-session-list">{selectedProgram.sessions.map((workout) => <div className="program-session" key={workout.name}>
-      <div><b>{workout.name}</b>{isLatestSession(lastWorkout, selectedProgram, workout) && <span className="latest-session-badge">✓ Dernier fait</span>}</div>
-      <small>{workout.duration_min} min · {workout.exercises.length} exercices</small>
-      <button type="button" className="button secondary" onClick={() => startSession(selectedProgram, workout)}>Ouvrir la séance <Icon name="arrow" size={15} /></button>
-    </div>)}</div>
+    <div className="section-heading"><h2>Séances</h2><button type="button" className="button secondary program-create-button" onClick={() => saveSessions([...selectedProgram.sessions, nextSession(selectedProgram.sessions, crypto.randomUUID())], 'Séance ajoutée')}><Plus size={16} /> Ajouter</button></div>
+    {sessionNotice && <p className="success" role="status">{sessionNotice}</p>}
+    <ProgramSessionList key={selectedProgram.id} sessions={selectedProgram.sessions}
+      latestId={latestSessionId(lastWorkout, selectedProgram)}
+      onOpen={(session) => startSession(selectedProgram, session)}
+      onDelete={(id) => saveSessions(selectedProgram.sessions.filter((session) => session.id !== id), 'Séance supprimée',
+        latestSessionId(lastWorkout, selectedProgram) === id ? lastWorkout?.id : selectedProgram.ignoredLatestWorkoutId)}
+      onReorder={(sessions) => saveSessions(sessions, 'Ordre mis à jour')}
+      onRename={(id, name) => {
+        const result = renameSession(selectedProgram.sessions, id, name, latestSessionId(lastWorkout, selectedProgram) === id ? lastWorkout?.id : null);
+        if (result.error) { setError(result.error); return false; }
+        return saveSessions(result.sessions, 'Séance renommée');
+      }} />
     <ErrorMessage>{error}</ErrorMessage>
   </div>;
   return (
@@ -1434,7 +1491,9 @@ function CreateProgramDialog({ program, exercises, categoryId, onClose, onSave }
       category_id: program.id ? program.category_id : categoryId || null,
       days_per_week: 3,
       is_custom: true,
-      sessions: [{ name: 'Séance 1', duration_min: 45, exercises: parsedExercises }],
+      sessions: program.sessions?.length
+        ? [{ ...program.sessions[0], exercises: parsedExercises }, ...program.sessions.slice(1)]
+        : [{ id: crypto.randomUUID(), name: 'Séance 1', duration_min: 45, exercises: parsedExercises }],
     };
     const saveError = onSave(updatedProgram);
     if (saveError) setError(saveError);

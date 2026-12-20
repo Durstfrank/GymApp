@@ -1,0 +1,37 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { latestSessionId, nextSession, renameSession, withSessionIds } from './programSessions.js';
+
+test('les séances héritées et vides restent valides et les noms ajoutés sont uniques', () => {
+  const program = withSessionIds({ sessions: [{ name: 'Séance 2', exercises: [] }, { name: 'Séance 3', exercises: [] }] });
+  assert.equal(program.sessions[0].id, 'existing:0:Séance 2');
+  assert.deepEqual(nextSession(program.sessions, 'new'), { id: 'new', name: 'Séance 4', duration_min: 45, exercises: [] });
+  assert.deepEqual(withSessionIds({ sessions: [] }).sessions, []);
+});
+
+test('renommer conserve les exercices et la dernière séance sans badges en double', () => {
+  const sessions = [
+    { id: 'a', name: 'Push', exercises: [{ name: 'Pompes' }] },
+    { id: 'b', name: 'Pull', exercises: [] },
+  ];
+  const workout = { id: 'w1', title: 'PPL · Push' };
+  const program = { id: 'p', name: 'PPL', sessions };
+  assert.equal(latestSessionId(workout, program), 'a');
+  const result = renameSession(sessions, 'a', '  Haut  ', workout.id);
+  assert.equal(result.sessions[0].name, 'Haut');
+  assert.deepEqual(result.sessions[0].exercises, [{ name: 'Pompes' }]);
+  program.sessions = result.sessions;
+  assert.equal(latestSessionId(workout, program), 'a');
+  program.sessions.push({ id: 'c', name: 'Push', exercises: [] });
+  assert.equal(latestSessionId(workout, program), 'a');
+  program.sessions = program.sessions.filter((session) => session.id !== 'a');
+  program.ignoredLatestWorkoutId = workout.id;
+  assert.equal(latestSessionId(workout, program), null);
+  assert.equal(latestSessionId({ id: 'w2', title: 'PPL · Push' }, program), 'c');
+});
+
+test('renommer refuse les noms vides et les doublons', () => {
+  const sessions = [{ id: 'a', name: 'Push' }, { id: 'b', name: 'Pull' }];
+  assert.ok(renameSession(sessions, 'a', '  ').error);
+  assert.ok(renameSession(sessions, 'a', ' pull ').error);
+});

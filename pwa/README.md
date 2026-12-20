@@ -17,6 +17,8 @@ Posts display a single heart and total like count. Existing reactions still coun
 
 Personal programs, the active program, and per-exercise weight references are stored locally per user and per device. Entering a valid weight or repetition count updates the reference immediately for subsequent sets and future workouts; reset it from the workout screen to return to the 1RM-based suggestion. Empty set fields use the displayed recommendation. Swipe right or use the check button to mark a set complete, and swipe left or use the trash button to remove it.
 
+Session additions, names, deletions and order are stored locally per user and device, including edits to recommended programs. They do not alter shared Supabase programs or `program_exercises`. Editing a personal program's exercises in the program builder changes its first session and keeps its other sessions.
+
 In Supabase Authentication settings, allow the GitHub Pages callback URL `https://durstfrank.github.io/GymApp/` and enable email confirmation. The invitation is atomically consumed by a database trigger when a new Auth user is created.
 
 Existing accounts can still sign in without an invitation; all new accounts require an unused invite code. Invitation codes are listed in the migration and are one-use.
