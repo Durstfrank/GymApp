@@ -16,9 +16,11 @@ import { estimatedOneRm, suggestedWeight } from './lib/strength';
 import { isStoredMedia, MEDIA_URL_REFRESH_MS, resolveMediaUrl, uploadMedia } from './lib/media';
 import { PostSocialProvider, usePostSocial } from './lib/postSocial';
 import { MentionInput, SocialText } from './lib/SocialText';
-import { reactions, workoutStreak } from './lib/social';
+import { workoutStreak } from './lib/social';
 import { Icon, SvgSprite } from './components/SvgIcons';
+import { MuscleMap } from './components/MuscleMap';
 import { exerciseCatalog, muscleGroups } from './lib/catalog';
+import { exerciseSetCount, getExerciseDetails } from './lib/exerciseDetails';
 import { programs } from './data/programs';
 
 const blankError = (error) => error?.message || 'Une erreur est survenue.';
@@ -672,7 +674,6 @@ function FeedScreen() {
 function PostCard({ post, showActions = true, currentUserId, onDelete }) {
   const [error, setError] = useState('');
   const [heartAnimation, setHeartAnimation] = useState(0);
-  const [reactionMenu, setReactionMenu] = useState(false);
   const { entry, react, retry } = usePostSocial(post.id);
   const lastTap = useRef(0);
   const lastDoubleTap = useRef(0);
@@ -680,7 +681,7 @@ function PostCard({ post, showActions = true, currentUserId, onDelete }) {
     if (!showActions || !entry?.loaded || entry.loading || entry.reacting || Date.now() - lastDoubleTap.current < 400) return;
     lastDoubleTap.current = Date.now();
     setHeartAnimation((value) => value + 1);
-    if (entry.reaction !== '❤️') react(post.id, '❤️');
+    if (!entry.reaction) react(post.id, '❤️');
   };
   const share = async () => {
     try {
@@ -710,19 +711,15 @@ function PostCard({ post, showActions = true, currentUserId, onDelete }) {
       {post.music_title && <p className="post-meta">♫ {post.music_title}{post.music_artist ? ` — ${post.music_artist}` : ''}</p>}
       {showActions && <>
         <footer className="post-actions">
-          <div className="reaction-control">
-            <button type="button" aria-label="Choisir une réaction" aria-expanded={reactionMenu} disabled={!entry?.loaded || entry.loading || entry.reacting} onClick={() => setReactionMenu((open) => !open)}>
-              {entry?.reaction && entry.reaction !== '❤️' ? <span className="reaction-current">{entry.reaction}</span> : <Heart size={20} fill={entry?.reaction ? 'currentColor' : 'none'} className={entry?.reaction ? 'liked' : ''} />}
+          <div>
+            <button type="button" aria-label={entry?.reaction ? 'Retirer le j’aime' : 'J’aime'} aria-pressed={Boolean(entry?.reaction)} disabled={!entry?.loaded || entry.loading || entry.reacting} onClick={() => react(post.id, entry.reaction ? null : '❤️')}>
+              <Heart size={20} fill={entry?.reaction ? 'currentColor' : 'none'} className={entry?.reaction ? 'liked' : ''} />
               <span>{entry ? Object.values(entry.counts).reduce((sum, count) => sum + count, 0) : post.likes_count || 0}</span>
             </button>
-            {reactionMenu && <div className="reaction-menu" role="group" aria-label="Réactions">
-              {reactions.map((reaction) => <button key={reaction} type="button" aria-label={`${entry?.reaction === reaction ? 'Retirer' : 'Choisir'} ${reaction}`} aria-pressed={entry?.reaction === reaction} disabled={entry?.reacting} onClick={() => { react(post.id, entry.reaction === reaction ? null : reaction); setReactionMenu(false); }}>{reaction}</button>)}
-            </div>}
           </div>
           <Link to={`/comments/${post.id}`}><MessageCircle size={20} /><span>{post.comments_count || 0}</span></Link>
           <button onClick={share} aria-label="Partager"><Share2 size={19} /></button>
         </footer>
-        {entry?.loaded && reactions.some((reaction) => entry.counts[reaction] > 0) && <div className="reaction-summary">{reactions.filter((reaction) => entry.counts[reaction] > 0).map((reaction) => <span key={reaction}>{reaction} {entry.counts[reaction]}</span>)}</div>}
         {entry?.error && <div className="post-social-error"><ErrorMessage>{entry.error}</ErrorMessage>{!entry.loaded && <button className="link-button" onClick={() => retry(post.id)}>Réessayer</button>}</div>}
         <ErrorMessage>{error}</ErrorMessage>
       </>}
@@ -1012,6 +1009,7 @@ function OneRmSummary() {
 }
 
 function createWorkoutExercise(exercise) {
+  if (Array.isArray(exercise.sets)) return { ...exercise, sets: exercise.sets.map((set) => ({ ...set })) };
   const setCount = Number(exercise.sets) || 3;
   const reps = String(Number(exercise.reps) || 8);
   return {
@@ -1048,16 +1046,6 @@ const programVisual = (program, index = 0) => {
   return { icon: ['fullbody', 'barbell', 'dumbbell'][index % 3], tone: ['push', 'pull', 'legs'][index % 3] };
 };
 
-const exerciseDescription = (exercise) => exercise.description
-  || `Contrôlez le mouvement, gardez une respiration régulière et maintenez une posture stable pendant chaque répétition de ${exercise.name || 'cet exercice'}.`;
-
-const exerciseSteps = (exercise) => [
-  `Réglez l’équipement et adoptez une position stable pour ${exercise.name || 'cet exercice'}.`,
-  'Effectuez les séries avec une amplitude contrôlée, sans mouvement brusque.',
-  'Expirez pendant l’effort et inspirez pendant la phase de retour.',
-  'Arrêtez si la technique se dégrade ou si une douleur apparaît.',
-];
-
 function TrainScreen() {
   const navigate = useNavigate();
   const profile = useAuthStore((state) => state.profile);
@@ -1083,7 +1071,7 @@ function TrainScreen() {
     const exerciseResult = await supabase.from('exercises').select('id,name,muscle_group').order('name').limit(200);
     if (exerciseResult.error) throw exerciseResult.error;
     const merged = new Map(exerciseCatalog.map((exercise) => [exercise.name.toLowerCase(), exercise]));
-    (exerciseResult.data || []).forEach((exercise) => merged.set(exercise.name.toLowerCase(), exercise));
+    (exerciseResult.data || []).forEach((exercise) => merged.set(exercise.name.toLowerCase(), { ...merged.get(exercise.name.toLowerCase()), ...exercise }));
     setExercises([...merged.values()]);
   }, []);
   useEffect(() => {
@@ -1131,7 +1119,7 @@ function TrainScreen() {
         ...exercise,
         reps: Number.parseInt(String(exercise.reps), 10) || 8,
         id: asUuidOrNull(match?.id),
-        muscle_group: match?.muscle_group || '',
+        muscle_group: exercise.muscle_group || match?.muscle_group || '',
       };
     });
     navigate('/workout', {
@@ -1262,7 +1250,7 @@ function TrainScreen() {
           {uncategorizedCount > 0 && <button type="button" className={`program-category-chip ${selectedCategoryId === '__uncategorized__' ? 'selected' : ''}`} onClick={() => setSelectedCategoryId('__uncategorized__')}>Sans catégorie ({uncategorizedCount})</button>}
         </div>
         {customPrograms.length > 0 && <div className="personal-program-row">
-          {customPrograms.slice(0, 1).map((program) => (
+          {customPrograms.map((program) => (
             <div className="personal-program-card" key={program.id}>
               <span className="personal-program-icon"><Icon name={programVisual(program).icon} size={28} /></span>
               <button type="button" className="personal-program-open" onClick={() => startSession(program, program.sessions[0])}><b>{program.name}</b><small>{program.sessions.length} séances · Intermédiaire · {program.sessions.reduce((sum, item) => sum + Number(item.duration_min || 45), 0)} min</small></button>
@@ -1280,7 +1268,7 @@ function TrainScreen() {
           const visual = programVisual(program, index);
           return (
             <section className="program-carousel-card" key={program.id}>
-              <button type="button" className={`program-visual ${visual.tone}`} onClick={() => startSession(program, program.sessions[0])} aria-expanded={selectedProgramId === program.id}>
+              <button type="button" className={`program-visual ${visual.tone}`} onClick={() => setSelectedProgramId((current) => current === program.id ? null : program.id)} aria-expanded={selectedProgramId === program.id}>
                 <Icon name={visual.icon} size={64} />
                 <span className="program-play"><Icon name="play" size={17} /></span>
               </button>
@@ -1406,7 +1394,7 @@ function CreateProgramDialog({ program, exercises, categoryId, onClose, onSave }
         rest_seconds: restSeconds,
       });
     }
-    const program = {
+    const updatedProgram = {
       ...program,
       id: program.id || crypto.randomUUID(),
       name: name.trim() || `Mon programme ${type.label} · ${new Date().toLocaleDateString('fr-CA')}`,
@@ -1418,7 +1406,7 @@ function CreateProgramDialog({ program, exercises, categoryId, onClose, onSave }
       is_custom: true,
       sessions: [{ name: 'Séance 1', duration_min: 45, exercises: parsedExercises }],
     };
-    const saveError = onSave(program);
+    const saveError = onSave(updatedProgram);
     if (saveError) setError(saveError);
   };
   const selectedNames = new Set(selectedExercises.map((item) => item.name));
@@ -1508,7 +1496,6 @@ function CreateProgramDialog({ program, exercises, categoryId, onClose, onSave }
               </div>
             </div>
           )}</SortableExercises>
-          {effortExercises.length > 0 && <><h2 className="workout-section-title">Retour au calme</h2><div className="workout-calm">Respiration lente, étirements légers et hydratation.</div></>}
         </section>}
         <ErrorMessage>{error}</ErrorMessage>
         <div className="program-builder-actions">
@@ -1552,30 +1539,89 @@ function ProgramCategoryDialog({ category, onClose, onSave }) {
   );
 }
 
+const workoutDrafts = new Map();
+
 function ExerciseDetailScreen() {
   const navigate = useNavigate();
   const location = useLocation();
   const exercise = location.state?.exercise;
-  if (!exercise) return <div className="page-stack"><PageTitle>Exercice</PageTitle><Empty>Aucun exercice sélectionné.</Empty></div>;
-  const icon = exerciseIconName(exercise);
-  const reps = exercise.rep_range || exercise.reps || '8';
+  const [sets, setSets] = useState(() => Array.isArray(exercise?.sets) ? exercise.sets.map((set) => ({ ...set })) : []);
+  const [seconds, setSeconds] = useState(0);
+  const [running, setRunning] = useState(false);
+  const updateJournal = (index, field, value) => {
+    const next = sets.map((item, position) => position === index ? { ...item, [field]: value } : item);
+    setSets(next);
+    const workout = location.state?.workoutState;
+    const exerciseIndex = location.state?.exerciseIndex;
+    if (workout?.draftId && Number.isInteger(exerciseIndex)) {
+      workoutDrafts.set(workout.draftId, {
+        ...workout,
+        exercises: workout.exercises.map((item, position) => position === exerciseIndex ? { ...item, sets: next } : item),
+      });
+    }
+  };
+  useEffect(() => {
+    if (!running) return undefined;
+    const timer = setInterval(() => setSeconds((value) => value + 1), 1000);
+    return () => clearInterval(timer);
+  }, [running]);
+  const returnToWorkout = () => {
+    const workout = location.state?.workoutState;
+    const index = location.state?.exerciseIndex;
+    if (!workout || !Number.isInteger(index)) {
+      navigate(-1);
+      return;
+    }
+    const updatedWorkout = {
+      ...workout,
+      seconds: (workout.seconds || 0) + seconds,
+      exercises: workout.exercises.map((item, position) => position === index && sets.length ? { ...item, sets } : item),
+    };
+    if (workout.draftId) workoutDrafts.set(workout.draftId, updatedWorkout);
+    navigate('/workout', { replace: true, state: updatedWorkout });
+  };
+  if (!exercise) return <div className="page-stack"><PageTitle>Exercice</PageTitle><Empty>Aucun exercice sélectionné.</Empty><button type="button" className="button secondary" onClick={() => navigate('/train')}>Retour aux programmes</button></div>;
+  const details = getExerciseDetails(exercise);
+  const setCount = exerciseSetCount(exercise);
+  const reps = exercise.rep_range || (Array.isArray(exercise.sets) ? exercise.sets[0]?.reps : exercise.reps);
+  const elapsed = `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
+  const scrollTo = (id) => document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   return (
     <div className="page-stack exercise-detail-page">
       <header className="training-level-header">
-        <button type="button" className="training-back-button" aria-label="Retour à la séance" onClick={() => navigate(-1)}><Icon name="back" size={21} /></button>
-        <span>{exercise.name}</span>
+        <button type="button" className="training-back-button" aria-label="Retour à la séance" onClick={returnToWorkout}><Icon name="back" size={21} /></button>
+        <span>{details.name}</span>
       </header>
-      <div className="exercise-detail-visual"><Icon name={icon} size={120} /></div>
-      <h1 className="exercise-detail-title">{exercise.name}</h1>
+      <section className="exercise-controls" aria-label="Contrôles de l’exercice">
+        <strong className="exercise-clock">{elapsed}</strong>
+        <div className="exercise-control-buttons">
+          <button type="button" onClick={() => scrollTo('exercise-guide')}><CircleHelp size={20} /><span>Guide</span></button>
+          <button type="button" className="exercise-play" aria-label={running ? 'Mettre en pause' : 'Démarrer le chrono'} onClick={() => setRunning((value) => !value)}>{running ? 'Ⅱ' : <Play size={22} fill="currentColor" />}<span>{running ? 'Pause' : 'Reprendre'}</span></button>
+          <button type="button" onClick={() => scrollTo('exercise-journal')}><BarChart3 size={20} /><span>Journal</span></button>
+        </div>
+        <button type="button" className="button secondary wide" onClick={returnToWorkout}>Terminer l’exercice</button>
+      </section>
+      <div className="exercise-detail-visual"><Icon name={exerciseIconName(exercise)} size={120} /></div>
+      <h1 className="exercise-detail-title">{details.name}</h1>
       <div className="exercise-detail-pills">
-        <span>{exercise.sets || 3} séries</span>
-        <span>{reps} répétitions</span>
-        <span>{exercise.muscle_group || 'Full Body'}</span>
+        {setCount != null && <span>{setCount} séries</span>}
+        {reps && <span>{reps} répétitions</span>}
+        {exercise.muscle_group && <span>{exercise.muscle_group}</span>}
       </div>
-      <p className="exercise-detail-description">{exerciseDescription(exercise)}</p>
-      <h2>Description</h2>
-      <ol className="exercise-steps">{exerciseSteps(exercise).map((step, index) => <li key={step}><span>{index + 1}</span><p>{step}</p></li>)}</ol>
-      <button type="button" className="button primary wide exercise-detail-start" onClick={() => navigate('/workout', { state: location.state?.workoutState })}><Icon name="play" size={18} /> Commencer l’exercice</button>
+      <section id="exercise-guide" className="exercise-detail-section">
+        <h2>Description</h2><p className="exercise-detail-description">{details.description}</p>
+        <ol className="exercise-steps">{details.steps.map((step, index) => <li key={`${index}-${step}`}><span>{index + 1}</span><p>{step}</p></li>)}</ol>
+      </section>
+      <section className="exercise-detail-section"><h2>Conseils</h2><div className="exercise-tips">{details.tips}</div></section>
+      <section className="exercise-detail-section"><h2>Muscles ciblés</h2><MuscleMap activeMuscles={details.muscles} /><p className="exercise-detail-description">Groupes musculaires : {details.muscles.length ? details.muscles.join(', ') : 'non précisés'}</p></section>
+      <section id="exercise-journal" className="exercise-detail-section"><h2>Journal</h2>
+        {sets.length ? sets.map((set, index) => <div className="workout-set-entry" key={index}>
+          <span>Série {index + 1}</span>
+          <label>Poids (lbs)<input type="number" min="0" step="0.5" value={set.weight} onChange={(event) => updateJournal(index, 'weight', event.target.value)} /></label>
+          <label>Répétitions<input type="number" min="1" value={set.reps} onChange={(event) => updateJournal(index, 'reps', event.target.value)} /></label>
+        </div>) : <p className="muted">Aucune série à modifier pour cet exercice.</p>}
+      </section>
+      <button type="button" className="button primary wide exercise-detail-start" onClick={returnToWorkout}>Terminer l’exercice</button>
     </div>
   );
 }
@@ -1585,8 +1631,9 @@ function WorkoutSessionScreen() {
   const { state } = useLocation();
   const profile = useAuthStore((store) => store.profile);
   const title = state?.title || 'Séance libre';
-  const [exercises, setExercises] = useState(() => (state?.exercises || []).map(createWorkoutExercise));
-  const [seconds, setSeconds] = useState(0);
+  const draftId = useRef(state?.draftId || crypto.randomUUID()).current;
+  const [exercises, setExercises] = useState(() => (workoutDrafts.get(draftId)?.exercises || state?.exercises || []).map(createWorkoutExercise));
+  const [seconds, setSeconds] = useState(() => Number(workoutDrafts.get(draftId)?.seconds ?? state?.seconds) || 0);
   const [showLibrary, setShowLibrary] = useState(false);
   const [filter, setFilter] = useState('');
   const [busy, setBusy] = useState(false);
@@ -1643,6 +1690,7 @@ function WorkoutSessionScreen() {
         reps: Number(set.reps),
       })));
       if (setsError) throw setsError;
+      workoutDrafts.delete(draftId);
       navigate('/me');
     } catch (saveError) {
       if (workoutId) await supabase.from('workouts').delete().eq('id', workoutId);
@@ -1660,16 +1708,15 @@ function WorkoutSessionScreen() {
     sessionName: state?.sessionName,
     equipment: state?.equipment,
     difficulty: state?.difficulty,
-    exercises: exercises.map(({ sets, ...exercise }) => ({ ...exercise, sets: sets?.length || 3, reps: sets?.[0]?.reps || 8 })),
+    draftId,
+    seconds,
+    exercises,
   };
-  const openExerciseDetail = (exercise) => navigate('/exercise', {
-    state: {
-      exercise,
-      workoutState,
-    },
-  });
-  const warmupExercise = exercises[0];
-  const effortExercises = exercises.slice(1);
+  const openExerciseDetail = (exercise, exerciseIndex) => {
+    workoutDrafts.set(draftId, workoutState);
+    window.history.replaceState({ ...window.history.state, usr: workoutState }, '');
+    navigate('/exercise', { state: { exercise, exerciseIndex, workoutState } });
+  };
   return (
     <div className="page-stack workout-level-page">
       <header className="training-level-header">
@@ -1688,14 +1735,20 @@ function WorkoutSessionScreen() {
         <span><small>Partie</small><b>1/{Math.max(1, Math.ceil(exercises.length / 3))}</b></span>
       </div>
       <div className="workout-equipment"><small>Équipement</small><span><Icon name="barbell" size={17} /> {state?.equipment || 'Banc'}</span></div>
-      {warmupExercise && <><h2 className="workout-section-title">Échauffement</h2><button type="button" className="workout-exercise-row" onClick={() => openExerciseDetail(warmupExercise)}><span className="workout-exercise-icon"><Icon name={exerciseIconName(warmupExercise)} size={38} /></span><span className="workout-exercise-copy"><b>{warmupExercise.name}</b><small>{warmupExercise.sets.length} séries · {warmupExercise.sets[0]?.reps || 8} répétitions</small></span><span className="workout-exercise-action"><Icon name="arrow" size={18} /></span></button></>}
-      <h2 className="workout-section-title">Effort principal</h2>
-      <SortableExercises items={effortExercises} onChange={setExercises}>{(exercise, exerciseIndex) => (
-        <button type="button" className="workout-exercise-row" key={`${exercise.id}-${exercise.name}-${exerciseIndex}`} onClick={() => openExerciseDetail(exercise)}>
-          <span className="workout-exercise-icon"><Icon name={exerciseIconName(exercise)} size={38} /></span>
-          <span className="workout-exercise-copy"><b>{exercise.name}</b><small>{exercise.sets.length} séries · {exercise.sets[0]?.reps || exercise.reps || 8} répétitions</small></span>
-          <span className="workout-exercise-action"><Icon name="arrow" size={18} /></span>
-        </button>
+      <h2 className="workout-section-title">Exercices</h2>
+      <SortableExercises items={exercises} onChange={setExercises}>{(exercise, exerciseIndex) => (
+        <div key={`${exercise.id}-${exercise.name}-${exerciseIndex}`}>
+          <button type="button" className="workout-exercise-row" onClick={() => openExerciseDetail(exercise, exerciseIndex)}>
+            <span className="workout-exercise-icon"><Icon name={exerciseIconName(exercise)} size={38} /></span>
+            <span className="workout-exercise-copy"><b>{exercise.name}</b><small>{exercise.sets.length} séries · {exercise.sets[0]?.reps || exercise.reps || 8} répétitions</small></span>
+            <span className="workout-exercise-action"><Icon name="arrow" size={18} /></span>
+          </button>
+          {exercise.sets.map((set, setIndex) => <div className="workout-set-entry" key={setIndex}>
+            <span>Série {setIndex + 1}</span>
+            <label>Poids (lbs)<input type="number" min="0" step="0.5" value={set.weight} onChange={(event) => updateSet(exerciseIndex, setIndex, 'weight', event.target.value)} /></label>
+            <label>Répétitions<input type="number" min="1" value={set.reps} onChange={(event) => updateSet(exerciseIndex, setIndex, 'reps', event.target.value)} /></label>
+          </div>)}
+        </div>
       )}</SortableExercises>
       <button className="button secondary wide" onClick={() => setShowLibrary(true)}><Icon name="plus" size={17} /> Ajouter un exercice</button>
       <ErrorMessage>{error}</ErrorMessage>

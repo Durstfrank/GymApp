@@ -161,12 +161,6 @@ label.stack, .stack label { display: flex; flex-direction: column; gap: 7px; col
 .post-actions { display: flex; align-items: center; gap: 18px; padding: 10px 15px 14px; }
 .post-actions button, .post-actions a { display: inline-flex; align-items: center; gap: 6px; padding: 0; border: 0; color: #d9e4f3; background: transparent; font-size: 13px; cursor: pointer; }
 .post-actions .liked { color: #ff647a; }
-.reaction-control { position: relative; }
-.reaction-current { font-size: 20px; line-height: 1; }
-.reaction-menu { position: absolute; z-index: 15; bottom: calc(100% + 8px); left: -4px; display: flex; gap: 5px; padding: 6px; border: 1px solid var(--border); border-radius: 25px; background: #1b3556; box-shadow: 0 6px 20px #0008; }
-.post-actions .reaction-menu button { min-width: 35px; min-height: 35px; justify-content: center; border-radius: 50%; font-size: 23px; }
-.reaction-menu button[aria-pressed="true"] { background: #35577e; }
-.reaction-summary { display: flex; flex-wrap: wrap; gap: 10px; padding: 0 15px 12px; color: #d9e4f3; font-size: 12px; }
 .post-social-error { padding: 0 15px 10px; }
 .social-link { color: #1e6fff; overflow-wrap: anywhere; }
 .social-link:hover, .social-link:focus-visible { text-decoration: underline; }
@@ -411,6 +405,25 @@ label.stack, .stack label { display: flex; flex-direction: column; gap: 7px; col
 .exercise-steps li > span { width: 30px; height: 30px; display: grid; place-items: center; border-radius: 50%; color: #fff; background: var(--border); font-size: 12px; }
 .exercise-steps li p { margin: 3px 0 0; color: #d6e1f1; line-height: 1.5; font-size: 13px; }
 .exercise-detail-start svg { color: #fff; }
+.exercise-controls { display: grid; gap: 15px; padding: 18px; border: 1px solid var(--border); border-radius: 18px; background: var(--card); text-align: center; }
+.exercise-clock { font-size: 30px; font-variant-numeric: tabular-nums; }
+.exercise-control-buttons { display: flex; justify-content: center; align-items: flex-start; gap: 25px; }
+.exercise-control-buttons button { width: 66px; min-height: 66px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px; border: 1px solid var(--border); border-radius: 50%; color: #fff; background: var(--bg); cursor: pointer; }
+.exercise-control-buttons button span { font-size: 10px; }
+.exercise-control-buttons .exercise-play { background: #1e6fff; border-color: #1e6fff; }
+.exercise-detail-section { scroll-margin-top: 20px; }
+.exercise-detail-section h2 { margin: 8px 0; font-size: 18px; }
+.exercise-tips { padding: 15px; border-left: 3px solid #1e6fff; border-radius: 10px; background: var(--card); color: #d6e1f1; line-height: 1.5; }
+.muscle-map { display: flex; justify-content: center; gap: 24px; padding: 12px; border-radius: 16px; background: var(--card); }
+.muscle-map figure { width: min(120px, 40%); margin: 0; text-align: center; color: var(--muted); font-size: 12px; }
+.muscle-map svg { width: 100%; height: auto; }
+.muscle-body { fill: #263b55; stroke: #7185a0; stroke-width: 1; }
+.muscle-zone { fill: #3a5069; stroke: #263b55; stroke-width: .8; }
+.muscle-zone.active { fill: #1e6fff; }
+.workout-set-entry { display: grid; grid-template-columns: minmax(48px, .7fr) repeat(2, minmax(0, 1fr)); gap: 8px; align-items: end; padding: 8px 0; color: var(--muted); font-size: 12px; }
+.workout-set-entry label { min-width: 0; display: grid; gap: 4px; }
+.workout-set-entry input { width: 100%; min-width: 0; }
+.sortable-exercise + .sortable-exercise { margin-top: 12px; }
 .bmi-card { color: inherit; cursor: pointer; }
 .streak-card { display: flex; align-items: center; gap: 8px; padding: 12px 17px; font-size: 14px; }
 .streak-card span:last-child { color: var(--muted); }
