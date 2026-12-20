@@ -15,6 +15,8 @@ Run the SQL files in `supabase/migrations/` in filename order in the Supabase SQ
 
 Posts display a single heart and total like count. Existing reactions still count as likes and can be removed; new likes use a heart. Saved posts remain private. Hashtags search post captions, and workout streaks use the device's local calendar days (today or yesterday starts the current streak).
 
+Personal programs, the active program, and per-exercise weight references are stored locally per user and per device. A saved set with an entered weight or repetition count updates its exercise reference; reset it from the workout screen to return to the 1RM-based suggestion. Empty set fields use the displayed recommendation.
+
 In Supabase Authentication settings, allow the GitHub Pages callback URL `https://durstfrank.github.io/GymApp/` and enable email confirmation. The invitation is atomically consumed by a database trigger when a new Auth user is created.
 
 Existing accounts can still sign in without an invitation; all new accounts require an unused invite code. Invitation codes are listed in the migration and are one-use.

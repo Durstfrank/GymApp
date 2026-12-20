@@ -12,7 +12,7 @@ import {
 import { supabase } from './lib/supabase';
 import { useAuthStore } from './lib/authStore';
 import { asUuidOrNull } from './lib/ids';
-import { estimatedOneRm, suggestedWeight } from './lib/strength';
+import { estimatedOneRm, isLatestSession, workoutRecommendation } from './lib/strength';
 import { isStoredMedia, MEDIA_URL_REFRESH_MS, resolveMediaUrl, uploadMedia } from './lib/media';
 import { PostSocialProvider, usePostSocial } from './lib/postSocial';
 import { MentionInput, SocialText } from './lib/SocialText';
@@ -34,6 +34,8 @@ const exerciseFamilies = {
 };
 const customProgramsStorageKey = (userId) => `axia-custom-programs:${userId}`;
 const customProgramCategoriesStorageKey = (userId) => `axia-program-categories:${userId}`;
+const activeProgramStorageKey = (userId) => `axia-active-program:${userId}`;
+const exerciseReferencesStorageKey = (userId) => `axia-exercise-references:${userId}`;
 const customProgramTypes = [
   { id: 'force', label: 'Force', category: 'force', sets: 5, reps: '5', rest_seconds: 180 },
   { id: 'endurance', label: 'Endurance', category: 'endurance', sets: 3, reps: '15-20', rest_seconds: 45 },
@@ -1009,15 +1011,16 @@ function OneRmSummary() {
 }
 
 function createWorkoutExercise(exercise) {
-  if (Array.isArray(exercise.sets)) return { ...exercise, sets: exercise.sets.map((set) => ({ ...set })) };
+  if (Array.isArray(exercise.sets)) return { ...exercise, sets: exercise.sets.map((set) => ({ ...set, id: set.id || crypto.randomUUID() })) };
   const setCount = Number(exercise.sets) || 3;
-  const reps = String(Number(exercise.reps) || 8);
   return {
     ...exercise,
+    recommendedReps: Number(exercise.reps) || 8,
     sets: Array.from({ length: setCount }, (_, index) => ({
+      id: crypto.randomUUID(),
       set_number: index + 1,
       weight: '',
-      reps,
+      reps: '',
       rest_seconds: Number(exercise.rest_seconds) || 90,
     })),
   };
@@ -1048,6 +1051,7 @@ const programVisual = (program, index = 0) => {
 
 function TrainScreen() {
   const navigate = useNavigate();
+  const location = useLocation();
   const profile = useAuthStore((state) => state.profile);
   const refreshProfile = useAuthStore((state) => state.refreshProfile);
   const [query, setQuery] = useState('');
@@ -1055,7 +1059,9 @@ function TrainScreen() {
   const [programChip, setProgramChip] = useState('Tous');
   const [preferredMuscle, setPreferredMuscle] = useState('');
   const [exercises, setExercises] = useState(exerciseCatalog);
-  const [selectedProgramId, setSelectedProgramId] = useState(null);
+  const [selectedProgramId, setSelectedProgramId] = useState(location.state?.selectedProgramId || null);
+  const [activeProgramId, setActiveProgramId] = useState(() => localStorage.getItem(activeProgramStorageKey(profile.id)) || profile.active_program_id || null);
+  const [lastWorkout, setLastWorkout] = useState(null);
   const [customPrograms, setCustomPrograms] = useState(() => readCustomPrograms(profile.id));
   const [categories, setCategories] = useState(() => readCustomProgramCategories(profile.id));
   const [selectedCategoryId, setSelectedCategoryId] = useState(null);
@@ -1068,7 +1074,7 @@ function TrainScreen() {
     if (profile?.id) refreshProfile().catch((loadError) => setError(blankError(loadError)));
   }, [profile?.id, refreshProfile]);
   const loadExercises = useCallback(async () => {
-    const exerciseResult = await supabase.from('exercises').select('id,name,muscle_group').order('name').limit(200);
+    const exerciseResult = await supabase.from('exercises').select('*').order('name').limit(200);
     if (exerciseResult.error) throw exerciseResult.error;
     const merged = new Map(exerciseCatalog.map((exercise) => [exercise.name.toLowerCase(), exercise]));
     (exerciseResult.data || []).forEach((exercise) => merged.set(exercise.name.toLowerCase(), { ...merged.get(exercise.name.toLowerCase()), ...exercise }));
@@ -1077,16 +1083,27 @@ function TrainScreen() {
   useEffect(() => {
     loadExercises().catch((loadError) => setError(blankError(loadError))).finally(() => setLoading(false));
   }, [loadExercises]);
+  const loadLastWorkout = useCallback(async () => {
+    const { data, error: workoutError } = await supabase.from('workouts')
+      .select('program_id,title,created_at').eq('user_id', profile.id)
+      .order('created_at', { ascending: false }).limit(1).maybeSingle();
+    if (workoutError) throw workoutError;
+    setLastWorkout(data);
+  }, [profile.id]);
+  useEffect(() => {
+    loadLastWorkout().catch((loadError) => setError(blankError(loadError)));
+  }, [loadLastWorkout]);
   useEffect(() => {
     const refresh = (event) => {
       if (profile?.id) event.detail.tasks.push(refreshProfile());
       event.detail.tasks.push(loadExercises());
+      event.detail.tasks.push(loadLastWorkout());
       setCustomPrograms(readCustomPrograms(profile.id));
       setCategories(readCustomProgramCategories(profile.id));
     };
     window.addEventListener('axia:pull-refresh', refresh);
     return () => window.removeEventListener('axia:pull-refresh', refresh);
-  }, [loadExercises, profile?.id, refreshProfile]);
+  }, [loadExercises, loadLastWorkout, profile?.id, refreshProfile]);
 
   const filtered = useMemo(() => exercises.filter((item) => (
     (group === 'Tout' || exerciseFamilies[group]?.some((muscle) => muscle.toLowerCase() === item.muscle_group?.toLowerCase()))
@@ -1101,6 +1118,7 @@ function TrainScreen() {
       base = customPrograms.filter((program) => !program.category_id || !validCategoryIds.has(program.category_id));
     } else base = customPrograms.filter((program) => program.category_id === selectedCategoryId);
     if (programChip === 'Tous') return base;
+    if (programChip === 'Perso') return base.filter((program) => program.is_custom);
     return base.filter((program) => program.category === programChip || (
       programChip === 'Force' && /push|force|split|strong|phul|upper|lower/.test(`${program.name} ${program.description}`.toLowerCase())
     ) || (
@@ -1111,6 +1129,13 @@ function TrainScreen() {
   }, [allPrograms, categories, customPrograms, selectedCategoryId, programChip]);
 
   const startSession = (program, workout) => {
+    try {
+      localStorage.setItem(activeProgramStorageKey(profile.id), program.id);
+      setActiveProgramId(program.id);
+    } catch (saveError) {
+      setError(blankError(saveError));
+      return;
+    }
     const byName = new Map(exercises.map((exercise) => [exercise.name.toLowerCase(), exercise]));
     const selected = workout.exercises.map((exercise) => {
       const match = byName.get(exercise.name.toLowerCase());
@@ -1126,6 +1151,7 @@ function TrainScreen() {
       state: {
         title: `${program.name} · ${workout.name}`,
         programName: program.name,
+        programId: program.id,
         plannedDuration: workout.duration_min,
         sessionName: workout.name,
         equipment: workout.equipment || 'Banc, barres et haltères',
@@ -1165,6 +1191,7 @@ function TrainScreen() {
       localStorage.setItem(customProgramCategoriesStorageKey(profile.id), JSON.stringify(nextCategories));
       setCategories(nextCategories);
       setSelectedCategoryId(category.id);
+      setProgramChip('Tous');
       setCategoryDialog(null);
       setError('');
       return '';
@@ -1196,6 +1223,11 @@ function TrainScreen() {
       localStorage.setItem(customProgramsStorageKey(profile.id), JSON.stringify(nextPrograms));
       setCustomPrograms(nextPrograms);
       setSelectedProgramId((current) => current === program.id ? null : current);
+      if (nextPrograms.length === 0 && programChip === 'Perso') setProgramChip('Tous');
+      if (activeProgramId === program.id) {
+        localStorage.removeItem(activeProgramStorageKey(profile.id));
+        setActiveProgramId(null);
+      }
       setError('');
     } catch (deleteError) {
       setError(blankError(deleteError));
@@ -1216,8 +1248,25 @@ function TrainScreen() {
   const uncategorizedCount = customPrograms.filter((program) => (
     !program.category_id || !categories.some((category) => category.id === program.category_id)
   )).length;
+  const selectedProgram = allPrograms.find((program) => program.id === selectedProgramId);
 
   if (loading) return <LoadingSkeleton />;
+  if (selectedProgram && !showProgramBuilder) return <div className="page-stack">
+    <header className="training-level-header">
+      <button type="button" className="training-back-button" aria-label="Retour aux programmes" onClick={() => setSelectedProgramId(null)}><Icon name="back" size={21} /></button>
+      <span>{selectedProgram.name}</span>
+    </header>
+    <h1>{selectedProgram.name}</h1>
+    <p className="muted">{selectedProgram.description}</p>
+    <div className="program-detail-stats"><span>{selectedProgram.sessions.length} séances</span><span>{selectedProgram.days_per_week} jours/semaine</span><span>{selectedProgram.sessions.reduce((sum, session) => sum + Number(session.duration_min || 0), 0)} min</span></div>
+    <h2>Séances</h2>
+    <div className="program-session-list">{selectedProgram.sessions.map((workout) => <div className="program-session" key={workout.name}>
+      <div><b>{workout.name}</b>{isLatestSession(lastWorkout, selectedProgram, workout) && <span className="latest-session-badge">✓ Dernier fait</span>}</div>
+      <small>{workout.duration_min} min · {workout.exercises.length} exercices</small>
+      <button type="button" className="button secondary" onClick={() => startSession(selectedProgram, workout)}>Ouvrir la séance <Icon name="arrow" size={15} /></button>
+    </div>)}</div>
+    <ErrorMessage>{error}</ErrorMessage>
+  </div>;
   return (
     <div className="page-stack">
       <PageTitle detail="Programmes, exercices et progression">Entraînement</PageTitle>
@@ -1234,62 +1283,43 @@ function TrainScreen() {
           </div>
         </div>
         <div className="program-category-list" aria-label="Dossiers de programmes">
-          <button type="button" className={`program-category-chip ${programChip === 'Tous' ? 'selected' : ''}`} onClick={() => setProgramChip('Tous')}>Tous</button>
-          {['Pullup', 'Force', 'Cardio'].map((chip) => (
-            <button type="button" key={chip} className={`program-category-chip ${programChip === chip ? 'selected' : ''}`} onClick={() => setProgramChip(chip)}><Icon name="folder" size={14} /> {chip}</button>
+          <button type="button" className={`program-category-chip ${selectedCategoryId === null && programChip === 'Tous' ? 'selected' : ''}`} onClick={() => { setSelectedCategoryId(null); setProgramChip('Tous'); }}>Tous</button>
+          {[...(customPrograms.length ? ['Perso'] : []), 'Pullup', 'Force', 'Cardio'].map((chip) => (
+            <button type="button" key={chip} className={`program-category-chip ${selectedCategoryId === null && programChip === chip ? 'selected' : ''}`} onClick={() => { setSelectedCategoryId(null); setProgramChip(chip); }}><Icon name="folder" size={14} /> {chip}</button>
           ))}
           {categories.map((category) => (
             <div className={`program-category-item ${selectedCategoryId === category.id ? 'selected' : ''}`} key={category.id}>
-              <button type="button" className={`program-category-chip ${selectedCategoryId === category.id ? 'selected' : ''}`} onClick={() => setSelectedCategoryId(category.id)}>
+              <button type="button" className={`program-category-chip ${selectedCategoryId === category.id ? 'selected' : ''}`} onClick={() => { setProgramChip('Tous'); setSelectedCategoryId(category.id); }}>
                 <Folder size={14} /> {category.name}
               </button>
               <button type="button" className="icon-button" aria-label={`Renommer ${category.name}`} onClick={() => setCategoryDialog({ category })}><Pencil size={14} /></button>
               <button type="button" className="icon-button destructive-icon" aria-label={`Supprimer ${category.name}`} onClick={() => deleteCategory(category)}><Trash2 size={14} /></button>
             </div>
           ))}
-          {uncategorizedCount > 0 && <button type="button" className={`program-category-chip ${selectedCategoryId === '__uncategorized__' ? 'selected' : ''}`} onClick={() => setSelectedCategoryId('__uncategorized__')}>Sans catégorie ({uncategorizedCount})</button>}
+          {uncategorizedCount > 0 && <button type="button" className={`program-category-chip ${selectedCategoryId === '__uncategorized__' ? 'selected' : ''}`} onClick={() => { setProgramChip('Tous'); setSelectedCategoryId('__uncategorized__'); }}>Sans catégorie ({uncategorizedCount})</button>}
         </div>
-        {customPrograms.length > 0 && <div className="personal-program-row">
-          {customPrograms.map((program) => (
-            <div className="personal-program-card" key={program.id}>
-              <span className="personal-program-icon"><Icon name={programVisual(program).icon} size={28} /></span>
-              <button type="button" className="personal-program-open" onClick={() => startSession(program, program.sessions[0])}><b>{program.name}</b><small>{program.sessions.length} séances · Intermédiaire · {program.sessions.reduce((sum, item) => sum + Number(item.duration_min || 45), 0)} min</small></button>
-              {program.is_custom && <span className="program-custom-badge">Perso</span>}
-              <div className="personal-program-actions">
-                <button type="button" className="icon-button" aria-label={`Modifier ${program.name}`} onClick={() => setShowProgramBuilder(program)}><Icon name="edit" size={17} /></button>
-                <button type="button" className="icon-button destructive-icon" aria-label={`Supprimer ${program.name}`} onClick={() => deleteCustomProgram(program)}><Icon name="trash" size={17} /></button>
-              </div>
-            </div>
-          ))}
-        </div>}
-        <div className="training-section-heading"><div><h2>Programmes recommandés</h2><p className="muted">Séances structurées pour progresser régulièrement</p></div><Icon name="arrow" size={20} /></div>
+        <div className="training-section-heading"><div><h2>Programmes</h2><p className="muted">Séances structurées pour progresser régulièrement</p></div><Icon name="arrow" size={20} /></div>
         <div className="program-carousel">
-        {visiblePrograms.filter((program) => !program.is_custom).map((program, index) => {
+        {visiblePrograms.map((program, index) => {
           const visual = programVisual(program, index);
           return (
             <section className="program-carousel-card" key={program.id}>
-              <button type="button" className={`program-visual ${visual.tone}`} onClick={() => setSelectedProgramId((current) => current === program.id ? null : program.id)} aria-expanded={selectedProgramId === program.id}>
+              <button type="button" className={`program-visual ${visual.tone}`} onClick={() => setSelectedProgramId(program.id)} aria-label={`Ouvrir ${program.name}`}>
                 <Icon name={visual.icon} size={64} />
+                {activeProgramId === program.id && <span className="active-program-badge">En cours</span>}
                 <span className="program-play"><Icon name="play" size={17} /></span>
               </button>
               <div className="program-carousel-content">
-                <b>{program.name}</b>
+                <button type="button" className="program-title-button" onClick={() => setSelectedProgramId(program.id)}>{program.name}</button>
                 <small>{program.description}</small>
-                <div><span className="difficulty-badge">{index % 2 ? 'Intermédiaire' : 'Facile'}</span><span>{program.sessions.length} séances · {program.days_per_week} j/sem</span></div>
+                <div><span className="difficulty-badge">{program.level || (program.is_custom ? 'Intermédiaire' : index % 2 ? 'Intermédiaire' : 'Facile')}</span><span>{program.sessions.length} séances · {program.sessions.reduce((sum, session) => sum + Number(session.duration_min || 0), 0)} min</span></div>
+                {program.is_custom && <div className="personal-program-actions"><span className="program-custom-badge">Perso</span><button type="button" className="icon-button" aria-label={`Modifier ${program.name}`} onClick={() => setShowProgramBuilder(program)}><Icon name="edit" size={17} /></button><button type="button" className="icon-button destructive-icon" aria-label={`Supprimer ${program.name}`} onClick={() => deleteCustomProgram(program)}><Icon name="trash" size={17} /></button></div>}
               </div>
-              {selectedProgramId === program.id && <div className="program-session-list">
-                {program.sessions.map((workout) => (
-                  <div className="program-session" key={workout.name}>
-                    <div><b>{workout.name}</b><small>{workout.duration_min} min · {workout.exercises.length} exercices</small></div>
-                    <button className="button secondary" onClick={() => startSession(program, workout)}>Ouvrir la séance <Icon name="arrow" size={15} /></button>
-                  </div>
-                ))}
-              </div>}
             </section>
           );
         })}
         </div>
-        {selectedCategoryId !== null && visiblePrograms.length === 0 && <Empty>Aucun programme dans ce dossier pour le moment.</Empty>}
+        {visiblePrograms.length === 0 && <Empty>Aucun programme dans ce dossier pour le moment.</Empty>}
       </Card>
       {showProgramBuilder && <CreateProgramDialog program={showProgramBuilder} exercises={exercises} categoryId={selectedCategoryId === '__uncategorized__' ? null : selectedCategoryId} onClose={() => setShowProgramBuilder(null)} onSave={saveCustomProgram} />}
       {categoryDialog && <ProgramCategoryDialog category={categoryDialog.category} onClose={() => setCategoryDialog(null)} onSave={saveCategory} />}
@@ -1301,8 +1331,8 @@ function TrainScreen() {
         <ErrorMessage>{error}</ErrorMessage>
         <div className="exercise-list">{filtered.map((item) => (
           <div className="exercise-row" key={`${item.id}-${item.name}`}>
-            <span className={`exercise-icon ${item.muscle_group === 'Étirement' ? 'stretch-icon' : ''}`}><Icon name={exerciseIconName(item)} size={22} /></span>
-            <span className="exercise-info"><b>{item.name}</b><small>{item.description ? `${item.muscle_group} · ${item.description}` : item.muscle_group}</small></span>
+            <button type="button" className="exercise-library-open" onClick={() => navigate('/exercise', { state: { exercise: item } })}><span className={`exercise-icon ${item.muscle_group === 'Étirement' ? 'stretch-icon' : ''}`}><Icon name={exerciseIconName(item)} size={22} /></span>
+            <span className="exercise-info"><b>{item.name}</b><small>{item.description ? `${item.muscle_group} · ${item.description}` : item.muscle_group}</small></span></button>
             <button className="icon-button accent-icon" aria-label={`Ajouter ${item.name}`} onClick={() => navigate('/workout', { state: { title: item.name, exercises: [item] } })}><Plus size={19} /></button>
           </div>
         ))}</div>
@@ -1589,10 +1619,10 @@ function ExerciseDetailScreen() {
   return (
     <div className="page-stack exercise-detail-page">
       <header className="training-level-header">
-        <button type="button" className="training-back-button" aria-label="Retour à la séance" onClick={returnToWorkout}><Icon name="back" size={21} /></button>
+        <button type="button" className="training-back-button" aria-label={location.state?.workoutState ? 'Retour à la séance' : 'Retour à la bibliothèque'} onClick={returnToWorkout}><Icon name="back" size={21} /></button>
         <span>{details.name}</span>
       </header>
-      <section className="exercise-controls" aria-label="Contrôles de l’exercice">
+      {location.state?.workoutState && <section className="exercise-controls" aria-label="Contrôles de l’exercice">
         <strong className="exercise-clock">{elapsed}</strong>
         <div className="exercise-control-buttons">
           <button type="button" onClick={() => scrollTo('exercise-guide')}><CircleHelp size={20} /><span>Guide</span></button>
@@ -1600,8 +1630,8 @@ function ExerciseDetailScreen() {
           <button type="button" onClick={() => scrollTo('exercise-journal')}><BarChart3 size={20} /><span>Journal</span></button>
         </div>
         <button type="button" className="button secondary wide" onClick={returnToWorkout}>Terminer l’exercice</button>
-      </section>
-      <div className="exercise-detail-visual"><Icon name={exerciseIconName(exercise)} size={120} /></div>
+      </section>}
+      <div className="exercise-detail-visual">{exercise.gif_url ? <MediaImage src={exercise.gif_url} alt={`Illustration de ${details.name}`} /> : <Icon name={exerciseIconName(exercise)} size={120} />}</div>
       <h1 className="exercise-detail-title">{details.name}</h1>
       <div className="exercise-detail-pills">
         {setCount != null && <span>{setCount} séries</span>}
@@ -1614,16 +1644,37 @@ function ExerciseDetailScreen() {
       </section>
       <section className="exercise-detail-section"><h2>Conseils</h2><div className="exercise-tips">{details.tips}</div></section>
       <section className="exercise-detail-section"><h2>Muscles ciblés</h2><MuscleMap activeMuscles={details.muscles} /><p className="exercise-detail-description">Groupes musculaires : {details.muscles.length ? details.muscles.join(', ') : 'non précisés'}</p></section>
-      <section id="exercise-journal" className="exercise-detail-section"><h2>Journal</h2>
+      {location.state?.workoutState && <section id="exercise-journal" className="exercise-detail-section"><h2>Journal</h2>
         {sets.length ? sets.map((set, index) => <div className="workout-set-entry" key={index}>
           <span>Série {index + 1}</span>
           <label>Poids (lbs)<input type="number" min="0" step="0.5" value={set.weight} onChange={(event) => updateJournal(index, 'weight', event.target.value)} /></label>
           <label>Répétitions<input type="number" min="1" value={set.reps} onChange={(event) => updateJournal(index, 'reps', event.target.value)} /></label>
         </div>) : <p className="muted">Aucune série à modifier pour cet exercice.</p>}
-      </section>
-      <button type="button" className="button primary wide exercise-detail-start" onClick={returnToWorkout}>Terminer l’exercice</button>
+      </section>}
+      <button type="button" className="button primary wide exercise-detail-start" onClick={returnToWorkout}>{location.state?.workoutState ? 'Terminer l’exercice' : 'Retour à la bibliothèque'}</button>
     </div>
   );
+}
+
+function SwipeableSet({ children, onDelete, label }) {
+  const [open, setOpen] = useState(false);
+  const start = useRef(null);
+  return <div className="swipe-set" onTouchStart={(event) => {
+    const touch = event.touches[0];
+    start.current = { x: touch.clientX, y: touch.clientY };
+  }} onTouchEnd={(event) => {
+    if (!start.current) return;
+    const touch = event.changedTouches[0];
+    const dx = touch.clientX - start.current.x;
+    const dy = touch.clientY - start.current.y;
+    if (Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy)) setOpen(dx < 0);
+    start.current = null;
+  }} onTouchCancel={() => { start.current = null; }}>
+    <button type="button" className="swipe-set-delete" onClick={onDelete} tabIndex={open ? 0 : -1} aria-hidden={!open}>Suppr.</button>
+    <div className={`swipe-set-content ${open ? 'open' : ''}`}>{children}
+      <button type="button" className="icon-button destructive-icon" aria-label={label} onClick={onDelete}><Trash2 size={16} /></button>
+    </div>
+  </div>;
 }
 
 function WorkoutSessionScreen() {
@@ -1638,6 +1689,16 @@ function WorkoutSessionScreen() {
   const [filter, setFilter] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [references, setReferences] = useState(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(exerciseReferencesStorageKey(profile.id)) || '{}');
+      if (!saved || typeof saved !== 'object' || Array.isArray(saved)) throw new Error('Références invalides.');
+      return saved;
+    } catch (loadError) {
+      console.error('Impossible de charger les références de poids.', loadError);
+      return {};
+    }
+  });
   useEffect(() => {
     const timer = setInterval(() => setSeconds((value) => value + 1), 1000);
     return () => clearInterval(timer);
@@ -1657,6 +1718,27 @@ function WorkoutSessionScreen() {
       ...exercise, sets: exercise.sets.map((set, position) => position !== setIndex ? set : { ...set, [field]: value }),
     })));
   };
+  const deleteSet = (exerciseIndex, setIndex) => {
+    setExercises((current) => current.map((exercise, index) => index !== exerciseIndex ? exercise : ({
+      ...exercise, sets: exercise.sets.filter((_, position) => position !== setIndex).map((set, position) => ({ ...set, set_number: position + 1 })),
+    })));
+  };
+  const addSet = (exerciseIndex) => {
+    setExercises((current) => current.map((exercise, index) => index !== exerciseIndex ? exercise : ({
+      ...exercise, sets: [...exercise.sets, { id: crypto.randomUUID(), set_number: exercise.sets.length + 1, weight: '', reps: '', rest_seconds: Number(exercise.rest_seconds) || 90 }],
+    })));
+  };
+  const resetReference = (exercise) => {
+    const next = { ...references };
+    delete next[exercise.name];
+    try {
+      localStorage.setItem(exerciseReferencesStorageKey(profile.id), JSON.stringify(next));
+      setReferences(next);
+      setError('');
+    } catch (saveError) {
+      setError(blankError(saveError));
+    }
+  };
   const save = async () => {
     const userId = asUuidOrNull(profile?.id);
     if (!userId) {
@@ -1664,10 +1746,17 @@ function WorkoutSessionScreen() {
       return;
     }
     const resolved = exercises.flatMap((exercise, exerciseOrder) => exercise.sets.map((set) => {
-      const weight = Number(set.weight) || suggestedWeight(exercise.name, profile, Number(set.reps) || 8);
-      return { exercise, exerciseOrder, set, weight };
-    }).filter((row) => row.weight > 0 && Number(row.set.reps) > 0));
-    if (!resolved.length) { setError('Ajoutez un exercice avec un 1RM configuré ou saisissez un poids.'); return; }
+      const recommendation = workoutRecommendation(exercise, profile, references[exercise.name], set.reps);
+      const weight = set.weight === '' ? recommendation.weight : Number(set.weight);
+      const reps = set.reps === '' ? recommendation.reps : Number(set.reps);
+      return { exercise, exerciseOrder, set, weight, reps };
+    }));
+    if (!resolved.length) { setError('Ajoutez au moins une série.'); return; }
+    const invalid = resolved.find((row) => !(row.weight > 0) || !Number.isInteger(row.reps) || row.reps <= 0);
+    if (invalid) {
+      setError(`Vérifiez le poids et les répétitions de « ${invalid.exercise.name} », série ${invalid.set.set_number}.`);
+      return;
+    }
     setBusy(true);
     setError('');
     let workoutId;
@@ -1680,16 +1769,26 @@ function WorkoutSessionScreen() {
       if (workoutError) throw workoutError;
       workoutId = asUuidOrNull(workout?.id);
       if (!workoutId) throw new Error('Supabase a renvoyé un identifiant de séance invalide.');
-      const { error: setsError } = await supabase.from('workout_sets').insert(resolved.map(({ exercise, exerciseOrder, set, weight }) => ({
+      const { error: setsError } = await supabase.from('workout_sets').insert(resolved.map(({ exercise, exerciseOrder, set, weight, reps }) => ({
         workout_id: workoutId,
         exercise_id: asUuidOrNull(exercise.id),
         exercise_name: exercise.name,
         exercise_order: exerciseOrder,
         set_number: set.set_number,
         weight_kg: Number((weight / 2.2046226218).toFixed(2)),
-        reps: Number(set.reps),
+        reps,
       })));
       if (setsError) throw setsError;
+      const nextReferences = { ...references };
+      resolved.forEach(({ exercise, set, weight, reps }) => {
+        if (set.weight !== '' || set.reps !== '') nextReferences[exercise.name] = { weight, reps };
+      });
+      try {
+        localStorage.setItem(exerciseReferencesStorageKey(profile.id), JSON.stringify(nextReferences));
+      } catch (storageError) {
+        console.error('Impossible de conserver les recommandations.', storageError);
+        window.alert('Séance enregistrée, mais les recommandations locales n’ont pas pu être mises à jour.');
+      }
       workoutDrafts.delete(draftId);
       navigate('/me');
     } catch (saveError) {
@@ -1704,6 +1803,7 @@ function WorkoutSessionScreen() {
   const workoutState = {
     title,
     programName: state?.programName,
+    programId: state?.programId,
     plannedDuration: state?.plannedDuration,
     sessionName: state?.sessionName,
     equipment: state?.equipment,
@@ -1720,7 +1820,7 @@ function WorkoutSessionScreen() {
   return (
     <div className="page-stack workout-level-page">
       <header className="training-level-header">
-        <button type="button" className="training-back-button" aria-label="Retour aux programmes" onClick={() => navigate('/train')}><Icon name="back" size={21} /></button>
+        <button type="button" className="training-back-button" aria-label="Retour aux programmes" onClick={() => navigate('/train', { state: { selectedProgramId: state?.programId } })}><Icon name="back" size={21} /></button>
         <span>{title}</span>
         <span className="timer-badge"><Timer size={16} /> {elapsed}</span>
       </header>
@@ -1743,11 +1843,14 @@ function WorkoutSessionScreen() {
             <span className="workout-exercise-copy"><b>{exercise.name}</b><small>{exercise.sets.length} séries · {exercise.sets[0]?.reps || exercise.reps || 8} répétitions</small></span>
             <span className="workout-exercise-action"><Icon name="arrow" size={18} /></span>
           </button>
-          {exercise.sets.map((set, setIndex) => <div className="workout-set-entry" key={setIndex}>
+          {exercise.sets.map((set, setIndex) => {
+            const recommendation = workoutRecommendation(exercise, profile, references[exercise.name], set.reps);
+            return <SwipeableSet key={set.id} label={`Supprimer la série ${setIndex + 1} de ${exercise.name}`} onDelete={() => deleteSet(exerciseIndex, setIndex)}><div className="workout-set-entry">
             <span>Série {setIndex + 1}</span>
-            <label>Poids (lbs)<input type="number" min="0" step="0.5" value={set.weight} onChange={(event) => updateSet(exerciseIndex, setIndex, 'weight', event.target.value)} /></label>
-            <label>Répétitions<input type="number" min="1" value={set.reps} onChange={(event) => updateSet(exerciseIndex, setIndex, 'reps', event.target.value)} /></label>
-          </div>)}
+            <label>Poids (lbs)<input type="number" min="0" step="0.5" placeholder={recommendation.weight ? `${recommendation.weight} (recommandé)` : 'À saisir'} value={set.weight} onChange={(event) => updateSet(exerciseIndex, setIndex, 'weight', event.target.value)} /></label>
+            <label>Répétitions<input type="number" min="1" placeholder={`${recommendation.reps} (recommandé)`} value={set.reps} onChange={(event) => updateSet(exerciseIndex, setIndex, 'reps', event.target.value)} /></label>
+          </div></SwipeableSet>;})}
+          <div className="workout-set-actions"><button type="button" className="link-button" onClick={() => addSet(exerciseIndex)}>+ Ajouter une série</button>{references[exercise.name] && <button type="button" className="link-button" onClick={() => resetReference(exercise)}>Réinitialiser la référence</button>}</div>
         </div>
       )}</SortableExercises>
       <button className="button secondary wide" onClick={() => setShowLibrary(true)}><Icon name="plus" size={17} /> Ajouter un exercice</button>

@@ -37,3 +37,10 @@ test('les groupes accentués correspondent aux zones du schéma', () => {
   assert.equal(muscleKey('inconnu'), '');
   assert.deepEqual(getExerciseDetails({ name: 'Pompes adaptées' }).muscles, ['Pectoraux', 'Épaules', 'Triceps']);
 });
+
+test('les champs de guide Supabase sont pris en compte', () => {
+  const details = getExerciseDetails({ name: 'Curl', muscle_group: 'Biceps', steps: ['Monter'], tips: 'Contrôler' });
+  assert.deepEqual(details.steps, ['Monter']);
+  assert.equal(details.tips, 'Contrôler');
+  assert.deepEqual(details.muscles, ['Biceps']);
+});

@@ -60,7 +60,7 @@ export function getExerciseDetails(exercise = {}) {
     description,
     muscles,
     steps: steps.length ? steps : guide?.steps || ['Installez-vous dans une position stable.', 'Effectuez le mouvement lentement dans une amplitude confortable.', 'Respirez régulièrement et revenez à la position de départ.'],
-    tips: typeof exercise.conseils === 'string' && exercise.conseils.trim() ? exercise.conseils.trim()
+    tips: typeof (exercise.conseils || exercise.tips) === 'string' && (exercise.conseils || exercise.tips).trim() ? (exercise.conseils || exercise.tips).trim()
       : guide?.tips || 'Adaptez l’effort à votre niveau et arrêtez en cas de douleur.',
   };
 }

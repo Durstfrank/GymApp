@@ -18,7 +18,23 @@ export function suggestedWeight(exerciseName, profile, reps = 8) {
   const oneRm = Number(profile?.[match[1]] || 0) * match[2];
   if (oneRm <= 0) return 0;
   const pounds = oneRm / (1 + Number(reps || 8) / 30);
-  return Math.round(pounds / 5) * 5;
+  return Math.round(pounds);
+}
+
+export function workoutRecommendation(exercise, profile, reference, reps) {
+  const recommendedReps = Number(reference?.reps) || Number(exercise.recommendedReps) || Number(exercise.reps) || 8;
+  const count = Number(reps) || recommendedReps;
+  const referenceOneRm = estimatedOneRm(reference?.weight, reference?.reps);
+  return {
+    reps: recommendedReps,
+    weight: referenceOneRm ? Math.round(referenceOneRm / (1 + count / 30)) : suggestedWeight(exercise.name, profile, count),
+  };
+}
+
+export function isLatestSession(workout, program, session) {
+  if (!workout) return false;
+  return workout.title === `${program.name} · ${session.name}`
+    || (workout.program_id === program.id && workout.title === session.name);
 }
 
 export function estimatedOneRm(weight, reps) {
