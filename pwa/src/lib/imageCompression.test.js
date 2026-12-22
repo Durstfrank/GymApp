@@ -1,6 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { compressImage } from './imageCompression.js';
+import { compressImage, validateMediaSize } from './imageCompression.js';
+
+test('rejects uploads at or above their size limit', () => {
+  for (const [folder, limit] of [['posts', 2 * 1024 * 1024], ['avatars', 500 * 1024], ['stories', 300 * 1024], ['messages', 2 * 1024 * 1024]]) {
+    assert.doesNotThrow(() => validateMediaSize({ size: limit - 1 }, folder));
+    assert.throws(() => validateMediaSize({ size: limit }, folder), /inférieur/);
+  }
+});
 
 test('compresses each image variant to its dimensions and JPEG quality', async (context) => {
   const calls = [];

@@ -1,3 +1,8 @@
+export function validateMediaSize(blob, folder) {
+  const limit = { posts: 2 * 1024 * 1024, selfies: 2 * 1024 * 1024, avatars: 500 * 1024, stories: 300 * 1024, messages: 2 * 1024 * 1024 }[folder] || 2 * 1024 * 1024;
+  if (blob.size >= limit) throw new Error(`Le média compressé doit être inférieur à ${limit >= 1024 * 1024 ? `${limit / (1024 * 1024)} Mo` : `${limit / 1024} Ko`}.`);
+}
+
 export async function compressImage(blob, variant = 'posts') {
   const settings = {
     posts: { dimension: 1080, quality: 0.75, bytes: 200 * 1024 },

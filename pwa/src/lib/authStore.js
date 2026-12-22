@@ -1,5 +1,20 @@
 import { create } from 'zustand';
 import { supabase } from './supabase';
+import { clearMediaUrlCache } from './media';
+
+const profileColumns = 'id,username,display_name,avatar_url,bio,gym_bro_id,bench_1rm,deadlift_1rm,squat_1rm,gym_presence_visible,weight_kg,height_cm,bmi';
+let hasActiveProgramColumn = true;
+
+async function loadProfile(userId) {
+  const query = () => supabase.from('profiles')
+    .select(hasActiveProgramColumn ? `${profileColumns},active_program_id` : profileColumns).eq('id', userId).maybeSingle();
+  let result = await query();
+  if (result.error?.code === '42703' && result.error.message.includes('active_program_id')) {
+    hasActiveProgramColumn = false;
+    result = await query();
+  }
+  return result;
+}
 
 async function ensureProfile(user) {
   const { data: existing, error: lookupError } = await supabase.from('profiles')
@@ -40,8 +55,7 @@ export const useAuthStore = create((set, get) => ({
     if (data.session?.user) {
       try {
         await ensureProfile(data.session.user);
-        const { data: profile, error: profileError } = await supabase.from('profiles')
-          .select('*').eq('id', data.session.user.id).maybeSingle();
+        const { data: profile, error: profileError } = await loadProfile(data.session.user.id);
         if (profileError) throw profileError;
         set({ session: data.session, profile, ready: true });
       } catch (loadError) {
@@ -52,6 +66,7 @@ export const useAuthStore = create((set, get) => ({
     }
 
     supabase.auth.onAuthStateChange((_event, session) => {
+      if (get().session?.user?.id !== session?.user?.id) clearMediaUrlCache();
       set({ session, error: '' });
       if (!session?.user) {
         set({ profile: null });
@@ -60,8 +75,7 @@ export const useAuthStore = create((set, get) => ({
       queueMicrotask(async () => {
         try {
           await ensureProfile(session.user);
-          const { data: profile, error: profileError } = await supabase.from('profiles')
-            .select('*').eq('id', session.user.id).maybeSingle();
+          const { data: profile, error: profileError } = await loadProfile(session.user.id);
           if (profileError) throw profileError;
           set({ profile, error: '' });
         } catch (loadError) {
@@ -73,7 +87,7 @@ export const useAuthStore = create((set, get) => ({
   refreshProfile: async () => {
     const userId = get().session?.user?.id;
     if (!userId) return;
-    const { data, error } = await supabase.from('profiles').select('*').eq('id', userId).maybeSingle();
+    const { data, error } = await loadProfile(userId);
     if (error) throw error;
     set({ profile: data });
   },

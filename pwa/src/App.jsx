@@ -16,6 +16,7 @@ import { estimatedOneRm, recommendationForSet, referenceForSet, resetWorkoutExer
 import { latestSessionId, nextSession, renameSession, withSessionIds } from './lib/programSessions';
 import { ProgramSessionList } from './components/ProgramSessionList';
 import { isStoredMedia, MEDIA_URL_REFRESH_MS, resolveMediaUrl, uploadMedia } from './lib/media';
+import { cursorFilter } from './lib/pagination';
 import { PostSocialProvider, usePostSocial } from './lib/postSocial';
 import { MentionInput, SocialText } from './lib/SocialText';
 import { workoutStreak } from './lib/social';
@@ -26,6 +27,7 @@ import { exerciseSetCount, getExerciseDetails } from './lib/exerciseDetails';
 import { programs } from './data/programs';
 
 const blankError = (error) => error?.message || 'Une erreur est survenue.';
+const postColumns = 'id,user_id,caption,photo_url,selfie_url,music_title,music_artist,likes_count,comments_count,created_at';
 const exerciseFamilies = {
   Push: ['Pectoraux', 'Triceps', 'Épaules'],
   Pull: ['Dos', 'Biceps', 'Épaules'],
@@ -148,19 +150,22 @@ const timeAgo = (value) => {
 };
 const initials = (value) => (value?.trim() || 'Athlète').slice(0, 1).toUpperCase();
 
-function useMediaUrl(src) {
-  const [media, setMedia] = useState({ src: null, url: '', error: '' });
+function useMediaUrl(src, variant = '') {
+  const [media, setMedia] = useState({ src: null, variant: '', url: '', error: '' });
   useEffect(() => {
     let active = true;
     let refreshTimer;
     const resolve = async () => {
       try {
-        const url = await resolveMediaUrl(src);
+        const url = await resolveMediaUrl(src, variant).catch((error) => {
+          if (!variant) throw error;
+          return resolveMediaUrl(src);
+        });
         if (!active) return;
-        setMedia({ src, url, error: '' });
+        setMedia({ src, variant, url, error: '' });
         if (isStoredMedia(src)) refreshTimer = setTimeout(resolve, MEDIA_URL_REFRESH_MS);
       } catch (error) {
-        if (active) setMedia({ src, url: '', error: blankError(error) });
+        if (active) setMedia({ src, variant, url: '', error: blankError(error) });
       }
     };
     resolve();
@@ -168,12 +173,17 @@ function useMediaUrl(src) {
       active = false;
       clearTimeout(refreshTimer);
     };
-  }, [src]);
-  return media.src === src ? media : { url: '', error: '' };
+  }, [src, variant]);
+  return media.src === src && media.variant === variant ? media : { url: '', error: '' };
 }
 
 function MediaImage({ src, alt = '', ...props }) {
-  const { url, error } = useMediaUrl(src);
+  const [originalSrc, setOriginalSrc] = useState('');
+  const className = props.className?.toLowerCase() || '';
+  const variant = className.includes('selfie') || src?.includes('/selfies/') || src?.startsWith('selfies/') ? 'selfies'
+    : className.includes('story') || src?.startsWith('stories/') ? 'stories'
+      : className.includes('message') || src?.startsWith('messages/') ? 'messages' : 'posts';
+  const { url, error } = useMediaUrl(src, originalSrc === src ? '' : variant);
   const [loadedUrl, setLoadedUrl] = useState('');
   const [failedUrl, setFailedUrl] = useState('');
   if (!src) return null;
@@ -182,7 +192,7 @@ function MediaImage({ src, alt = '', ...props }) {
     return <span className={`media-error ${props.className || ''}`} role="img" aria-label={`${alt || 'Média'} indisponible`}>Média indisponible</span>;
   }
   if (!url) return <span className={`media-pending ${props.className || ''}`} aria-hidden="true" />;
-  return <img {...props} className={`${props.className || ''} ${loadedUrl === url ? 'media-loaded' : 'media-loading'}`} src={url} alt={alt} loading="lazy" decoding="async" onLoad={() => setLoadedUrl(url)} onError={() => setFailedUrl(url)} />;
+  return <img {...props} className={`${props.className || ''} ${loadedUrl === url ? 'media-loaded' : 'media-loading'}`} src={url} alt={alt} loading="lazy" decoding="async" onLoad={() => setLoadedUrl(url)} onError={() => url.includes('/render/image/sign/') ? setOriginalSrc(src) : setFailedUrl(url)} />;
 }
 
 function MediaVideo({ src, ...props }) {
@@ -193,10 +203,11 @@ function MediaVideo({ src, ...props }) {
 }
 
 function Avatar({ src, name, size = 42 }) {
-  const { url, error } = useMediaUrl(src);
+  const [originalSrc, setOriginalSrc] = useState('');
+  const { url, error } = useMediaUrl(src, originalSrc === src ? '' : 'avatars');
   const [failedUrl, setFailedUrl] = useState('');
   return url && failedUrl !== url
-    ? <img className="avatar" style={{ width: size, height: size }} src={url} alt="" loading="lazy" decoding="async" onError={() => setFailedUrl(url)} />
+    ? <img className="avatar" style={{ width: size, height: size }} src={url} alt="" loading="lazy" decoding="async" onError={() => url.includes('/render/image/sign/') ? setOriginalSrc(src) : setFailedUrl(url)} />
     : <span className="avatar avatar-fallback" style={{ width: size, height: size }} title={error || undefined}>{initials(name)}</span>;
 }
 
@@ -433,10 +444,17 @@ function Layout() {
     setPullDistance(0);
   };
   useEffect(() => {
-    if (!profile?.id) return;
-    supabase.from('notifications').select('id', { count: 'exact', head: true })
+    if (!profile?.id) return undefined;
+    let active = true;
+    const loadUnread = () => supabase.from('notifications').select('id', { count: 'exact', head: true })
       .eq('user_id', profile.id).eq('read', false)
-      .then(({ count, error }) => { if (!error) setUnread(count || 0); });
+      .then(({ count, error }) => { if (active && !error) setUnread(count || 0); });
+    loadUnread();
+    const channel = supabase.channel(`notifications-unread:${profile.id}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'notifications', filter: `user_id=eq.${profile.id}` }, loadUnread).subscribe();
+    const timer = window.setInterval(loadUnread, 60000);
+    window.addEventListener('axia:notifications-read', loadUnread);
+    return () => { active = false; window.clearInterval(timer); window.removeEventListener('axia:notifications-read', loadUnread); supabase.removeChannel(channel); };
   }, [profile?.id]);
   useEffect(() => {
     if (!profile?.id) return undefined;
@@ -449,9 +467,11 @@ function Layout() {
       } else if (active) setUnreadMessages(count || 0);
     };
     loadUnread();
-    const timer = window.setInterval(loadUnread, 15000);
+    const channel = supabase.channel(`messages-unread:${profile.id}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'messages', filter: `recipient_id=eq.${profile.id}` }, loadUnread).subscribe();
+    const timer = window.setInterval(loadUnread, 60000);
     window.addEventListener('axia:messages-read', loadUnread);
-    return () => { active = false; window.clearInterval(timer); window.removeEventListener('axia:messages-read', loadUnread); };
+    return () => { active = false; window.clearInterval(timer); window.removeEventListener('axia:messages-read', loadUnread); supabase.removeChannel(channel); };
   }, [profile?.id]);
   useEffect(() => {
     if (!profile?.id) return undefined;
@@ -464,7 +484,7 @@ function Layout() {
       if (error) setPullError(`Statut de présence : ${blankError(error)}`);
     };
     updatePresence();
-    const timer = window.setInterval(updatePresence, 30000);
+    const timer = window.setInterval(updatePresence, 60000);
     document.addEventListener('visibilitychange', updatePresence);
     return () => { window.clearInterval(timer); document.removeEventListener('visibilitychange', updatePresence); };
   }, [profile?.id, location.pathname]);
@@ -600,19 +620,23 @@ function StoryBar() {
   );
 }
 
+const feedCache = new Map();
+
 function FeedScreen() {
   const profile = useAuthStore((state) => state.profile);
   const navigate = useNavigate();
   const location = useLocation();
   const searchRef = useRef(null);
-  const [posts, setPosts] = useState([]);
+  const cachedFeed = feedCache.get(profile.id);
+  const [posts, setPosts] = useState(cachedFeed?.posts || []);
   const [query, setQuery] = useState('');
   const [results, setResults] = useState([]);
   const [error, setError] = useState('');
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(!cachedFeed);
+  const [hasLoaded, setHasLoaded] = useState(Boolean(cachedFeed));
   const [loadingMore, setLoadingMore] = useState(false);
-  const [cursor, setCursor] = useState(null);
-  const [hasMore, setHasMore] = useState(false);
+  const [cursor, setCursor] = useState(cachedFeed?.cursor || null);
+  const [hasMore, setHasMore] = useState(cachedFeed?.hasMore || false);
   useEffect(() => {
     const focusSearch = () => searchRef.current?.focus();
     window.addEventListener('axia:focus-search', focusSearch);
@@ -624,14 +648,15 @@ function FeedScreen() {
   }, [location.search, navigate]);
   const load = useCallback(async (pageCursor = null) => {
     let request = supabase.from('posts')
-      .select('id,user_id,caption,photo_url,selfie_url,music_title,music_artist,likes_count,comments_count,created_at')
+      .select(postColumns)
       .order('created_at', { ascending: false }).order('id', { ascending: false }).limit(10);
-    if (pageCursor) request = request.or(`created_at.lt.${pageCursor.created_at},and(created_at.eq.${pageCursor.created_at},id.lt.${pageCursor.id})`);
+    if (pageCursor) request = request.or(cursorFilter(pageCursor));
     const { data, error: feedError } = await request;
     if (feedError) throw feedError;
     return addPostAuthors(data || []);
   }, []);
   useEffect(() => {
+    if (feedCache.has(profile.id)) return undefined;
     let active = true;
     setLoading(true);
     setError('');
@@ -640,6 +665,7 @@ function FeedScreen() {
         setPosts(items);
         setCursor(items.at(-1) || null);
         setHasMore(items.length === 10);
+        setHasLoaded(true);
         setLoading(false);
       }
     }).catch((loadError) => {
@@ -649,7 +675,10 @@ function FeedScreen() {
       }
     });
     return () => { active = false; };
-  }, [load, location.key]);
+  }, [load, profile.id]);
+  useEffect(() => {
+    if (!loading && hasLoaded) feedCache.set(profile.id, { posts, cursor, hasMore });
+  }, [profile.id, posts, cursor, hasMore, loading, hasLoaded]);
   useEffect(() => {
     const refresh = (event) => {
       setLoading(true);
@@ -658,6 +687,7 @@ function FeedScreen() {
         setPosts(items);
         setCursor(items.at(-1) || null);
         setHasMore(items.length === 10);
+        setHasLoaded(true);
       }).finally(() => setLoading(false)));
     };
     window.addEventListener('axia:pull-refresh', refresh);
@@ -846,7 +876,7 @@ function PostScreen() {
   useEffect(() => {
     let active = true;
     const loadPost = async () => {
-      const { data, error: postError } = await supabase.from('posts').select('*').eq('id', postId).maybeSingle();
+      const { data, error: postError } = await supabase.from('posts').select(postColumns).eq('id', postId).maybeSingle();
       if (postError) throw postError;
       if (!data) throw new Error('Publication introuvable.');
       const { data: author, error: authorError } = await supabase.from('profiles').select('display_name,username,avatar_url').eq('id', data.user_id).maybeSingle();
@@ -896,7 +926,7 @@ const socialPageSize = 40;
 async function fetchTagPosts(tag, offset) {
   if (!/^[\p{L}\p{N}_]+$/u.test(tag)) throw new Error('Ce hashtag est invalide.');
   const pattern = `(^|[^[:alnum:]_.@#-])#${tag}([^[:alnum:]_]|$)`;
-  const { data, error } = await supabase.from('posts').select('*')
+  const { data, error } = await supabase.from('posts').select(postColumns)
     .filter('caption', 'imatch', pattern).order('created_at', { ascending: false }).order('id', { ascending: false })
     .range(offset, offset + socialPageSize - 1);
   if (error) throw error;
@@ -942,7 +972,7 @@ async function fetchSavedPosts(userId, offset) {
   if (error) throw error;
   const ids = (data || []).map((row) => row.post_id);
   if (!ids.length) return { posts: [], hasMore: false };
-  const postsResult = await supabase.from('posts').select('*').in('id', ids);
+  const postsResult = await supabase.from('posts').select(postColumns).in('id', ids);
   if (postsResult.error) throw postsResult.error;
   const byId = new Map((await addPostAuthors(postsResult.data || [])).map((post) => [post.id, post]));
   return { posts: ids.map((id) => byId.get(id)).filter(Boolean), hasMore: ids.length === socialPageSize, offset: offset + ids.length };
@@ -1127,7 +1157,10 @@ function TrainScreen() {
     if (profile?.id) refreshProfile().catch((loadError) => setError(blankError(loadError)));
   }, [profile?.id, refreshProfile]);
   const loadExercises = useCallback(async () => {
-    const exerciseResult = await supabase.from('exercises').select('*').order('name').limit(200);
+    let exerciseResult = await supabase.from('exercises').select('id,name,muscle_group,gif_url,popularite,description,steps,tips,muscles_cibles').order('name').limit(200);
+    if (exerciseResult.error?.code === '42703') {
+      exerciseResult = await supabase.from('exercises').select('id,name,muscle_group,gif_url,popularite').order('name').limit(200);
+    }
     if (exerciseResult.error) throw exerciseResult.error;
     const merged = new Map(exerciseCatalog.map((exercise) => [exercise.name.toLowerCase(), exercise]));
     (exerciseResult.data || []).forEach((exercise) => merged.set(exercise.name.toLowerCase(), { ...merged.get(exercise.name.toLowerCase()), ...exercise }));
@@ -2167,9 +2200,9 @@ function YouScreen() {
   const { points, error: chartError } = useStrengthHistory(profile.id, profile);
   const loadProfileData = useCallback(async () => {
     const [workoutResult, followersResult, followingResult, postResult] = await Promise.all([
-      supabase.from('workouts').select('*').eq('user_id', profile.id).order('created_at', { ascending: false }).limit(200),
-      supabase.from('follows').select('*', { count: 'exact', head: true }).eq('following_id', profile.id),
-      supabase.from('follows').select('*', { count: 'exact', head: true }).eq('follower_id', profile.id),
+      supabase.from('workouts').select('id,title,duration_min,created_at').eq('user_id', profile.id).order('created_at', { ascending: false }).limit(200),
+      supabase.from('follows').select('following_id', { count: 'exact', head: true }).eq('following_id', profile.id),
+      supabase.from('follows').select('follower_id', { count: 'exact', head: true }).eq('follower_id', profile.id),
       supabase.from('posts').select('id,user_id,photo_url,selfie_url,caption,created_at')
         .eq('user_id', profile.id).or('photo_url.not.is.null,selfie_url.not.is.null')
         .order('created_at', { ascending: false }).limit(100),
@@ -2509,11 +2542,11 @@ function PublicProfileScreen() {
   const { points, error: chartError } = useStrengthHistory(id, profile || {});
   const loadPublicProfile = useCallback(async () => {
     const [profileResult, postResult, workoutResult, followerResult, followingResult] = await Promise.all([
-      supabase.from('profiles').select('*').eq('id', id).single(),
-      supabase.from('posts').select('*').eq('user_id', id).order('created_at', { ascending: false }).limit(100),
-      supabase.from('workouts').select('*').eq('user_id', id).order('created_at', { ascending: false }).limit(100),
-      supabase.from('follows').select('*', { count: 'exact', head: true }).eq('following_id', id),
-      supabase.from('follows').select('*', { count: 'exact', head: true }).eq('follower_id', id),
+      supabase.from('profiles').select('id,display_name,username,avatar_url,bio,bench_1rm,deadlift_1rm,squat_1rm').eq('id', id).single(),
+      supabase.from('posts').select(postColumns).eq('user_id', id).order('created_at', { ascending: false }).limit(100),
+      supabase.from('workouts').select('id,title,duration_min,created_at').eq('user_id', id).order('created_at', { ascending: false }).limit(100),
+      supabase.from('follows').select('following_id', { count: 'exact', head: true }).eq('following_id', id),
+      supabase.from('follows').select('follower_id', { count: 'exact', head: true }).eq('follower_id', id),
     ]);
     const queryError = [profileResult, postResult, workoutResult, followerResult, followingResult].find((item) => item.error)?.error;
     if (queryError) throw queryError;
@@ -2591,9 +2624,15 @@ function CommentsScreen() {
   const [text, setText] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const load = useCallback(async () => {
-    const { data, error: commentsError } = await supabase.from('comments')
-      .select('id,post_id,user_id,text,created_at').eq('post_id', postId).order('created_at');
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [cursor, setCursor] = useState(null);
+  const [hasMore, setHasMore] = useState(false);
+  const load = useCallback(async (pageCursor = null) => {
+    let request = supabase.from('comments')
+      .select('id,post_id,user_id,text,created_at').eq('post_id', postId)
+      .order('created_at').order('id').limit(10);
+    if (pageCursor) request = request.or(cursorFilter(pageCursor, true));
+    const { data, error: commentsError } = await request;
     if (commentsError) throw commentsError;
     const ids = [...new Set((data || []).map((row) => row.user_id))];
     const people = ids.length ? await supabase.from('profiles').select('id,display_name,username,avatar_url').in('id', ids) : { data: [], error: null };
@@ -2603,10 +2642,22 @@ function CommentsScreen() {
   }, [postId]);
   useEffect(() => {
     let active = true;
-    load().then((items) => { if (active) setComments(items); })
+    load().then((items) => { if (active) { setComments(items); setCursor(items.at(-1) || null); setHasMore(items.length === 10); } })
       .catch((loadError) => { if (active) setError(blankError(loadError)); });
     return () => { active = false; };
   }, [load]);
+  const loadMore = async () => {
+    setLoadingMore(true);
+    setError('');
+    try {
+      const items = await load(cursor);
+      setComments((current) => [...current, ...items.filter((item) => !current.some((comment) => comment.id === item.id))]
+        .sort((left, right) => left.created_at.localeCompare(right.created_at) || left.id.localeCompare(right.id)));
+      setCursor(items.at(-1) || cursor);
+      setHasMore(items.length === 10);
+    } catch (loadError) { setError(blankError(loadError)); }
+    finally { setLoadingMore(false); }
+  };
   const send = async (event) => {
     event.preventDefault();
     const body = text.trim();
@@ -2628,12 +2679,21 @@ function CommentsScreen() {
         .delete().eq('id', comment.id).eq('user_id', profile.id).select('id').maybeSingle();
       if (deleteError) throw deleteError;
       if (!data) throw new Error('Le commentaire n’a pas été supprimé.');
-      setComments(await load());
+      setComments((current) => current.filter((item) => item.id !== comment.id));
     } catch (deleteError) {
       setError(blankError(deleteError));
     }
   };
-  return <div className="page-stack"><PageTitle action={<Link className="button secondary" to="/"><ArrowLeft size={16} /> Accueil</Link>}>Commentaires</PageTitle>{comments.length ? comments.map((comment) => <Card className="comment-row" key={comment.id}><Avatar src={comment.author?.avatar_url} name={comment.author?.display_name} size={36} /><div><b>{comment.author?.display_name || comment.author?.username || 'Membre'}</b><small>{timeAgo(comment.created_at)}</small><p><SocialText text={comment.text} /></p></div>{comment.user_id === profile.id && <button className="icon-button comment-delete" type="button" aria-label="Supprimer le commentaire" onClick={() => deleteComment(comment)}><Trash2 size={16} /></button>}</Card>) : <Empty>Soyez le premier à commenter.</Empty>}<form className="comment-form" onSubmit={send}><MentionInput userId={profile.id} value={text} onChange={setText} placeholder="Écrire un commentaire…" maxLength={1000} /><button className="button primary" disabled={busy || !text.trim()}><Send size={17} /> Envoyer</button></form><ErrorMessage>{error}</ErrorMessage></div>;
+  return <div className="page-stack"><PageTitle action={<Link className="button secondary" to="/"><ArrowLeft size={16} /> Accueil</Link>}>Commentaires</PageTitle>{comments.length ? comments.map((comment) => {
+    const name = comment.author?.display_name || comment.author?.username || 'Membre';
+    const avatar = <Avatar src={comment.author?.avatar_url} name={name} size={36} />;
+    const isOwn = comment.user_id === profile.id;
+    return <Card className="comment-row" key={comment.id}>
+      {isOwn ? avatar : <Link className="comment-author-link" to={`/u/${comment.user_id}`} aria-label={`Profil de ${name}`} onClick={(event) => event.stopPropagation()}>{avatar}</Link>}
+      <div>{isOwn ? <b>{name}</b> : <Link className="comment-author-link" to={`/u/${comment.user_id}`} onClick={(event) => event.stopPropagation()}><b>{name}</b></Link>}<small>{timeAgo(comment.created_at)}</small><p><SocialText text={comment.text} /></p></div>
+      {isOwn && <button className="icon-button comment-delete" type="button" aria-label="Supprimer le commentaire" onClick={() => deleteComment(comment)}><Trash2 size={16} /></button>}
+    </Card>;
+  }) : <Empty>Soyez le premier à commenter.</Empty>}{hasMore && <button className="button secondary" type="button" disabled={loadingMore} onClick={loadMore}>{loadingMore ? 'Chargement…' : 'Charger plus'}</button>}<form className="comment-form" onSubmit={send}><MentionInput userId={profile.id} value={text} onChange={setText} placeholder="Écrire un commentaire…" maxLength={1000} /><button className="button primary" disabled={busy || !text.trim()}><Send size={17} /> Envoyer</button></form><ErrorMessage>{error}</ErrorMessage></div>;
 }
 
 function CreatePostScreen() {
@@ -2713,6 +2773,7 @@ function CreatePostScreen() {
       }).select('id').single();
       if (insertError) throw insertError;
       if (!insertedPost?.id) throw new Error('La publication n’a pas été confirmée par Supabase.');
+      feedCache.delete(userId);
       navigate('/');
     } catch (publishError) { setError(blankError(publishError)); }
     finally { setBusy(false); }
@@ -3081,35 +3142,67 @@ function LeaderboardScreen() {
   return <div className="page-stack"><PageTitle detail="Volume d’entraînement cette semaine">Classement</PageTitle>{error && <ErrorMessage>{error}</ErrorMessage>}{rows.length ? rows.map((row, index) => <Card className="leader-row" key={row.user_id}><b className="leader-rank">#{index + 1}</b><Avatar name={row.display_name} /><div className="leader-info"><b>{row.display_name || row.username}{row.user_id === profile.id ? ' (vous)' : ''}</b><small>@{row.username}</small></div><b className="accent-text">{Math.round(Number(row.total_volume)).toLocaleString('fr-CA')} lbs</b></Card>) : <Empty>Pas encore de données cette semaine.</Empty>}</div>;
 }
 
+let notificationsHavePostId = true;
+
 function NotificationsScreen() {
   const profile = useAuthStore((state) => state.profile);
   const navigate = useNavigate();
   const [items, setItems] = useState([]);
   const [error, setError] = useState('');
+  const [cursor, setCursor] = useState(null);
+  const [hasMore, setHasMore] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const load = useCallback(async (pageCursor = null) => {
+    const query = () => {
+      let request = supabase.from('notifications').select(`id,user_id,type,actor_id,content,read,created_at${notificationsHavePostId ? ',post_id' : ''}`)
+        .eq('user_id', profile.id).order('created_at', { ascending: false }).order('id', { ascending: false }).limit(20);
+      if (pageCursor) request = request.or(cursorFilter(pageCursor));
+      return request;
+    };
+    let { data, error: queryError } = await query();
+    if (queryError?.code === '42703' && queryError.message.includes('post_id')) {
+      notificationsHavePostId = false;
+      ({ data, error: queryError } = await query());
+    }
+    if (queryError) throw queryError;
+    const actorIds = [...new Set((data || []).map((item) => item.actor_id).filter(Boolean))];
+    const result = actorIds.length ? await supabase.from('profiles').select('id,display_name,username,avatar_url').in('id', actorIds) : { data: [], error: null };
+    if (result.error) throw result.error;
+    const byId = new Map((result.data || []).map((person) => [person.id, person]));
+    return (data || []).map((item) => ({ ...item, actor: byId.get(item.actor_id) }));
+  }, [profile.id]);
   useEffect(() => {
     let active = true;
-    const load = async () => {
-      const { data, error: queryError } = await supabase.from('notifications').select('*')
-        .eq('user_id', profile.id).order('created_at', { ascending: false }).limit(100);
-      if (queryError) throw queryError;
-      const actorIds = [...new Set((data || []).map((item) => item.actor_id).filter(Boolean))];
-      const result = actorIds.length ? await supabase.from('profiles').select('id,display_name,username,avatar_url').in('id', actorIds) : { data: [], error: null };
-      if (result.error) throw result.error;
-      const byId = new Map((result.data || []).map((person) => [person.id, person]));
+    const initialize = async () => {
+      const page = await load();
       if (active) {
-        setItems((data || []).map((item) => ({ ...item, actor: byId.get(item.actor_id) })));
+        setItems(page);
+        setCursor(page.at(-1) || null);
+        setHasMore(page.length === 20);
         const { error: updateError } = await supabase.from('notifications').update({ read: true }).eq('user_id', profile.id).eq('read', false);
-        if (updateError) setError(updateError.message);
+        if (active && updateError) setError(updateError.message);
+        else window.dispatchEvent(new Event('axia:notifications-read'));
       }
     };
-    load().catch((loadError) => setError(blankError(loadError)));
+    initialize().catch((loadError) => { if (active) setError(blankError(loadError)); }).finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [profile.id]);
+  }, [load, profile.id]);
+  const loadMore = async () => {
+    setLoading(true);
+    setError('');
+    try {
+      const page = await load(cursor);
+      setItems((current) => [...current, ...page.filter((item) => !current.some((previous) => previous.id === item.id))]);
+      setCursor(page.at(-1) || cursor);
+      setHasMore(page.length === 20);
+    } catch (loadError) { setError(blankError(loadError)); }
+    finally { setLoading(false); }
+  };
   const open = (item) => {
     if (item.post_id) navigate(`/comments/${item.post_id}`);
     else if (item.actor_id) navigate(`/u/${item.actor_id}`);
   };
-  return <div className="page-stack"><PageTitle>Notifications</PageTitle>{error && <ErrorMessage>{error}</ErrorMessage>}{items.length ? items.map((item) => <button className={`notification-row ${item.read ? 'read' : ''}`} key={item.id} onClick={() => open(item)}><Avatar src={item.actor?.avatar_url} name={item.actor?.display_name || item.actor?.username} /><span><b>{item.actor?.display_name || item.actor?.username || 'Axia'}</b><small>{item.content || item.type || 'Nouvelle activité'}</small><small>{timeAgo(item.created_at)}</small></span>{!item.read && <i className="unread-dot" />}</button>) : <Empty>Aucune notification pour le moment.</Empty>}</div>;
+  return <div className="page-stack"><PageTitle>Notifications</PageTitle>{error && <ErrorMessage>{error}</ErrorMessage>}{items.length ? items.map((item) => <button className={`notification-row ${item.read ? 'read' : ''}`} key={item.id} onClick={() => open(item)}><Avatar src={item.actor?.avatar_url} name={item.actor?.display_name || item.actor?.username} /><span><b>{item.actor?.display_name || item.actor?.username || 'Axia'}</b><small>{item.content || item.type || 'Nouvelle activité'}</small><small>{timeAgo(item.created_at)}</small></span>{!item.read && <i className="unread-dot" />}</button>) : !loading && <Empty>Aucune notification pour le moment.</Empty>}{hasMore && <button className="button secondary" type="button" disabled={loading} onClick={loadMore}>{loading ? 'Chargement…' : 'Charger plus'}</button>}</div>;
 }
 
 function IntegrationsScreen() {
@@ -3329,7 +3422,7 @@ function ConversationsScreen() {
   useEffect(() => {
     const timer = window.setInterval(() => {
       loadSuggestions().catch((loadError) => setError(blankError(loadError)));
-    }, 30000);
+    }, 60000);
     return () => window.clearInterval(timer);
   }, [loadSuggestions]);
   useEffect(() => {
@@ -3475,9 +3568,11 @@ function GroupConversationScreen() {
     let active = true;
     const refresh = () => load().catch((loadError) => { if (active) setError(blankError(loadError)); });
     refresh();
-    const timer = window.setInterval(refresh, 6000);
-    return () => { active = false; window.clearInterval(timer); };
-  }, [load]);
+    const channel = supabase.channel(`group-messages:${conversationId}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'messages', filter: `conversation_id=eq.${conversationId}` }, refresh).subscribe();
+    const timer = window.setInterval(refresh, 60000);
+    return () => { active = false; window.clearInterval(timer); supabase.removeChannel(channel); };
+  }, [load, conversationId]);
   const send = async (event) => {
     event.preventDefault();
     if (!text.trim()) return;
@@ -3543,9 +3638,12 @@ function ConversationThreadScreen() {
       }
     }).catch((loadError) => { if (active) setError(blankError(loadError)); });
     refresh();
-    const timer = setInterval(refresh, 6000);
-    return () => { active = false; clearInterval(timer); };
-  }, [load]);
+    const channel = supabase.channel(`direct-messages:${profile.id}:${userId}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'messages', filter: `recipient_id=eq.${profile.id}` }, refresh)
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'messages', filter: `sender_id=eq.${profile.id}` }, refresh).subscribe();
+    const timer = setInterval(refresh, 60000);
+    return () => { active = false; clearInterval(timer); supabase.removeChannel(channel); };
+  }, [load, profile.id, userId]);
   const send = async (event) => {
     event.preventDefault();
     if (!text.trim() && !photo && !selfie) return;

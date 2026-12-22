@@ -489,6 +489,7 @@ label.stack, .stack label { display: flex; flex-direction: column; gap: 7px; col
 .nav-message-icon { position: relative; display: inline-flex; }
 .message-count { position: absolute; top: -5px; right: -9px; min-width: 18px; height: 18px; display: grid; place-items: center; padding: 0 3px; border-radius: 10px; color: white; background: #ef4444; font-size: 10px; }
 .comment-row > div { display: flex; flex-direction: column; gap: 4px; font-size: 12px; }
+.comment-author-link { cursor: pointer; }
 .comment-row small { color: var(--muted); }
 .comment-row p { margin: 4px 0 0; font-size: 14px; }
 .comment-form { display: flex; align-items: center; gap: 8px; padding: 9px; border: 1px solid var(--border); border-radius: 14px; background: var(--card); }

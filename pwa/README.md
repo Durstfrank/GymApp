@@ -15,7 +15,11 @@ Run the SQL files in `supabase/migrations/` in filename order in the Supabase SQ
 
 Posts display a single heart and total like count. Existing reactions still count as likes and can be removed; new likes use a heart. Saved posts remain private. Hashtags search post captions, and workout streaks use the device's local calendar days (today or yesterday starts the current streak).
 
-The feed shows the newest posts visible under RLS in pages of 10; it does not use the personalized ranking. Images are resized and compressed before upload, with file-size targets rather than guaranteed limits. The service worker caches public Supabase Storage images, but deliberately does not persist signed private media, so revocation and account changes remain effective.
+The feed shows the newest posts visible under RLS in pages of 10; it does not use the personalized ranking. Images are resized and compressed before upload, with file-size targets rather than guaranteed limits. The service worker caches public Supabase Storage images but does not persist signed private media.
+
+Supabase image transformations require a Pro plan or higher. On a compatible plan, set `VITE_SUPABASE_IMAGE_TRANSFORMATIONS=true` at build time to request transformed signed images; failed transformations fall back to the original. New uploads use a one-year HTTP cache lifetime, so images already cached by a browser may remain available after access is revoked. Video stories are also limited to 300 KiB before upload.
+
+Unread counts and conversations subscribe to Supabase Realtime Postgres Changes and retain a 60-second polling fallback. Enable `messages` and `notifications` in the `supabase_realtime` publication for immediate updates; without it, the fallback remains active.
 
 Personal programs, the active program, and per-exercise weight references are stored locally per user and per device. Entering a valid weight or repetition count updates the reference immediately for subsequent sets and future workouts; reset it from the workout screen to return to the 1RM-based suggestion. Empty set fields use the displayed recommendation. Swipe right to mark a set complete, or swipe left and select “Suppr.” to remove it. The exercise trash button removes the whole exercise after confirmation.
 

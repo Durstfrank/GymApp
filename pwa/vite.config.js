@@ -31,6 +31,16 @@ export default defineConfig({
         runtimeCaching: [
           {
             urlPattern: ({ url }) => url.origin === 'https://wfswsrpwblisekfyxpnu.supabase.co'
+              && url.pathname.startsWith('/storage/v1/object/public/media/'),
+            handler: 'CacheFirst',
+            options: {
+              cacheName: 'supabase-media',
+              expiration: { maxEntries: 200, maxAgeSeconds: 2592000 },
+              cacheableResponse: { statuses: [0, 200] },
+            },
+          },
+          {
+            urlPattern: ({ url }) => url.origin === 'https://wfswsrpwblisekfyxpnu.supabase.co'
               && url.pathname.startsWith('/storage/v1/object/public/') && url.pathname.includes('/avatars/'),
             handler: 'CacheFirst',
             options: {
@@ -51,7 +61,8 @@ export default defineConfig({
           },
           {
             urlPattern: ({ url }) => url.hostname.endsWith('.supabase.co')
-              && url.pathname.includes('/storage/v1/object/sign/media/'),
+              && (url.pathname.includes('/storage/v1/object/sign/media/')
+                || url.pathname.includes('/storage/v1/render/image/sign/media/')),
             handler: 'NetworkOnly',
           },
           {
