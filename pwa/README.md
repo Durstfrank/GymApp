@@ -15,6 +15,8 @@ Run the SQL files in `supabase/migrations/` in filename order in the Supabase SQ
 
 Posts display a single heart and total like count. Existing reactions still count as likes and can be removed; new likes use a heart. Saved posts remain private. Hashtags search post captions, and workout streaks use the device's local calendar days (today or yesterday starts the current streak).
 
+The feed shows the newest posts visible under RLS in pages of 10; it does not use the personalized ranking. Images are resized and compressed before upload, with file-size targets rather than guaranteed limits. The service worker caches public Supabase Storage images, but deliberately does not persist signed private media, so revocation and account changes remain effective.
+
 Personal programs, the active program, and per-exercise weight references are stored locally per user and per device. Entering a valid weight or repetition count updates the reference immediately for subsequent sets and future workouts; reset it from the workout screen to return to the 1RM-based suggestion. Empty set fields use the displayed recommendation. Swipe right to mark a set complete, or swipe left and select “Suppr.” to remove it. The exercise trash button removes the whole exercise after confirmation.
 
 Session additions, names, deletions and order are stored locally per user and device, including edits to recommended programs. They do not alter shared Supabase programs or `program_exercises`. Editing a personal program's exercises in the program builder changes its first session and keeps its other sessions.

@@ -1,4 +1,5 @@
 import { supabase } from './supabase';
+import { compressImage } from './imageCompression';
 
 const MEDIA_BUCKET = 'media';
 const SIGNED_URL_SECONDS = 60 * 60;
@@ -65,7 +66,23 @@ export async function resolveMediaUrl(value) {
   return request;
 }
 
-export async function uploadMedia(blob, folder, userId, extension = 'jpg') {
+export async function uploadMedia(blob, folder, userId, extension = 'jpg', variant = folder) {
+  const isVideo = blob.type.startsWith('video/') || (!blob.type && ['mp4', 'webm'].includes(extension));
+  if (isVideo && folder !== 'stories') throw new Error('Ce média doit être une image.');
+  if (!isVideo) {
+    let notified = false;
+    const timer = setTimeout(() => {
+      notified = true;
+      window.dispatchEvent(new CustomEvent('axia:compression', { detail: 1 }));
+    }, 200);
+    try {
+      blob = await compressImage(blob, variant);
+    } finally {
+      clearTimeout(timer);
+      if (notified) window.dispatchEvent(new CustomEvent('axia:compression', { detail: -1 }));
+    }
+    extension = 'jpg';
+  }
   const path = `${folder}/${userId}/${crypto.randomUUID()}.${extension}`;
   const contentType = blob.type || (extension === 'jpg' ? 'image/jpeg' : 'video/mp4');
   const { data, error } = await supabase.storage.from('media').upload(path, blob, {

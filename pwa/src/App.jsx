@@ -146,7 +146,7 @@ const timeAgo = (value) => {
   if (mins < 1440) return `il y a ${Math.floor(mins / 60)} h`;
   return `il y a ${Math.floor(mins / 1440)} j`;
 };
-const initials = (value = '?') => value.slice(0, 1).toUpperCase();
+const initials = (value) => (value?.trim() || 'Athlète').slice(0, 1).toUpperCase();
 
 function useMediaUrl(src) {
   const [media, setMedia] = useState({ src: null, url: '', error: '' });
@@ -174,9 +174,15 @@ function useMediaUrl(src) {
 
 function MediaImage({ src, alt = '', ...props }) {
   const { url, error } = useMediaUrl(src);
-  if (error) return <span className={`media-error ${props.className || ''}`} role="img" aria-label={`${alt || 'Média'} : ${error}`}>Média indisponible</span>;
+  const [loadedUrl, setLoadedUrl] = useState('');
+  const [failedUrl, setFailedUrl] = useState('');
+  if (!src) return null;
+  if (error || (url && failedUrl === url)) {
+    if (props.className?.toLowerCase().includes('selfie')) return null;
+    return <span className={`media-error ${props.className || ''}`} role="img" aria-label={`${alt || 'Média'} indisponible`}>Média indisponible</span>;
+  }
   if (!url) return <span className={`media-pending ${props.className || ''}`} aria-hidden="true" />;
-  return <img {...props} src={url} alt={alt} />;
+  return <img {...props} className={`${props.className || ''} ${loadedUrl === url ? 'media-loaded' : 'media-loading'}`} src={url} alt={alt} loading="lazy" decoding="async" onLoad={() => setLoadedUrl(url)} onError={() => setFailedUrl(url)} />;
 }
 
 function MediaVideo({ src, ...props }) {
@@ -188,9 +194,20 @@ function MediaVideo({ src, ...props }) {
 
 function Avatar({ src, name, size = 42 }) {
   const { url, error } = useMediaUrl(src);
-  return url
-    ? <img className="avatar" style={{ width: size, height: size }} src={url} alt="" />
+  const [failedUrl, setFailedUrl] = useState('');
+  return url && failedUrl !== url
+    ? <img className="avatar" style={{ width: size, height: size }} src={url} alt="" loading="lazy" decoding="async" onError={() => setFailedUrl(url)} />
     : <span className="avatar avatar-fallback" style={{ width: size, height: size }} title={error || undefined}>{initials(name)}</span>;
+}
+
+function CompressionNotice() {
+  const [count, setCount] = useState(0);
+  useEffect(() => {
+    const update = (event) => setCount((current) => Math.max(0, current + event.detail));
+    window.addEventListener('axia:compression', update);
+    return () => window.removeEventListener('axia:compression', update);
+  }, []);
+  return count > 0 ? <div className="compression-notice" role="status">Compression...</div> : null;
 }
 
 function SplashScreen() {
@@ -471,12 +488,13 @@ function Layout() {
       {isPullableRoute && <div className={`pull-refresh-indicator ${pullDistance > 0 || pullRefreshing ? 'visible' : ''} ${pullDistance >= pullThreshold ? 'ready' : ''}`} style={{ transform: `translate(-50%, ${pullRefreshing ? 76 : Math.max(0, pullDistance - 36)}px)` }} aria-live="polite">
         {pullRefreshing ? <RefreshCw className="pull-spinner" size={21} /> : <RefreshCw style={{ transform: `rotate(${pullDistance * 3}deg)` }} size={21} />}
       </div>}
+      <CompressionNotice />
       <main className="content" onTouchStart={handleTouchStart} onTouchMove={handleTouchMove} onTouchEnd={handleTouchEnd} onTouchCancel={handleTouchCancel}><ErrorMessage>{pullError}</ErrorMessage><RoutesOutlet /></main>
       <nav className="bottom-nav">
         <NavLink to="/" icon={<Activity />} label="Accueil" />
         <NavLink to="/train" icon={<Dumbbell />} label="Train" />
         <NavLink to="/inbox" icon={<span className="nav-message-icon"><MessageCircle />{unreadMessages > 0 && <span className="message-count">{unreadMessages > 9 ? '9+' : unreadMessages}</span>}</span>} label="Messages" />
-        <NavLink to="/me" icon={<Avatar src={profile?.avatar_url} name={profile?.display_name} size={29} />} label="Vous" />
+        <NavLink to="/me" icon={<Avatar src={profile?.avatar_url} name={profile?.display_name || profile?.username} size={29} />} label="Vous" />
       </nav>
     </>
   );
@@ -592,6 +610,9 @@ function FeedScreen() {
   const [results, setResults] = useState([]);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [cursor, setCursor] = useState(null);
+  const [hasMore, setHasMore] = useState(false);
   useEffect(() => {
     const focusSearch = () => searchRef.current?.focus();
     window.addEventListener('axia:focus-search', focusSearch);
@@ -601,28 +622,15 @@ function FeedScreen() {
     }
     return () => window.removeEventListener('axia:focus-search', focusSearch);
   }, [location.search, navigate]);
-  const load = useCallback(async () => {
-    const [feedResult, ownPostsResult] = await Promise.all([
-      supabase.rpc('get_personalized_feed', { limit_count: 40 }),
-      supabase.from('posts')
-        .select('id,user_id,caption,photo_url,selfie_url,music_title,music_artist,likes_count,comments_count,created_at')
-        .eq('user_id', profile.id).order('created_at', { ascending: false }).limit(40),
-    ]);
-    if (feedResult.error) throw feedResult.error;
-    if (ownPostsResult.error) throw ownPostsResult.error;
-    const postsById = new Map((feedResult.data || []).map((post) => [post.id, post]));
-    for (const post of ownPostsResult.data || []) {
-      postsById.set(post.id, {
-        ...post,
-        display_name: profile.display_name,
-        username: profile.username,
-        avatar_url: profile.avatar_url,
-      });
-    }
-    return [...postsById.values()]
-      .sort((left, right) => new Date(right.created_at) - new Date(left.created_at))
-      .slice(0, 40);
-  }, [profile.avatar_url, profile.display_name, profile.id, profile.username]);
+  const load = useCallback(async (pageCursor = null) => {
+    let request = supabase.from('posts')
+      .select('id,user_id,caption,photo_url,selfie_url,music_title,music_artist,likes_count,comments_count,created_at')
+      .order('created_at', { ascending: false }).order('id', { ascending: false }).limit(10);
+    if (pageCursor) request = request.or(`created_at.lt.${pageCursor.created_at},and(created_at.eq.${pageCursor.created_at},id.lt.${pageCursor.id})`);
+    const { data, error: feedError } = await request;
+    if (feedError) throw feedError;
+    return addPostAuthors(data || []);
+  }, []);
   useEffect(() => {
     let active = true;
     setLoading(true);
@@ -630,6 +638,8 @@ function FeedScreen() {
     load().then((items) => {
       if (active) {
         setPosts(items);
+        setCursor(items.at(-1) || null);
+        setHasMore(items.length === 10);
         setLoading(false);
       }
     }).catch((loadError) => {
@@ -644,7 +654,11 @@ function FeedScreen() {
     const refresh = (event) => {
       setLoading(true);
       setError('');
-      event.detail.tasks.push(load().then(setPosts).finally(() => setLoading(false)));
+      event.detail.tasks.push(load().then((items) => {
+        setPosts(items);
+        setCursor(items.at(-1) || null);
+        setHasMore(items.length === 10);
+      }).finally(() => setLoading(false)));
     };
     window.addEventListener('axia:pull-refresh', refresh);
     return () => window.removeEventListener('axia:pull-refresh', refresh);
@@ -671,6 +685,18 @@ function FeedScreen() {
     setPosts((current) => current.filter((item) => item.id !== post.id));
   };
 
+  const loadMore = async () => {
+    setLoadingMore(true);
+    setError('');
+    try {
+      const items = await load(cursor);
+      setPosts((current) => [...current, ...items.filter((item) => !current.some((post) => post.id === item.id))]);
+      setCursor(items.at(-1) || cursor);
+      setHasMore(items.length === 10);
+    } catch (loadError) { setError(blankError(loadError)); }
+    finally { setLoadingMore(false); }
+  };
+
   return (
     <div className="feed-layout">
       <section className="feed-main">
@@ -681,6 +707,7 @@ function FeedScreen() {
         {loading ? <LoadingSkeleton /> : posts.length ? posts.map((post) => (
           <PostCard key={post.id} post={post} currentUserId={profile.id} onDelete={deletePost} />
         )) : <Empty>Aucune publication pour le moment.</Empty>}
+        {!loading && hasMore && <button className="button secondary" onClick={loadMore} disabled={loadingMore}>{loadingMore ? 'Chargement…' : 'Charger plus'}</button>}
       </section>
       <aside className="feed-side">
         <Card><p className="eyebrow">AXIA CLUB</p><h3>L’effort est meilleur ensemble.</h3><p className="muted">Retrouve tes amis, partage ta progression et garde le rythme.</p><Link className="button secondary wide" to="/leaderboard">Voir le classement</Link></Card>
@@ -2208,10 +2235,6 @@ function YouScreen() {
       setError('Choisissez une image JPEG, PNG ou WebP.');
       return;
     }
-    if (file.size > 5 * 1024 * 1024) {
-      setError('La photo doit faire 5 Mo ou moins.');
-      return;
-    }
     setAvatarBusy(true);
     setError('');
     try {
@@ -2854,7 +2877,7 @@ function CreateStoryScreen() {
       const blob = video || backPhoto;
       const ext = video ? (video.type.includes('mp4') ? 'mp4' : 'webm') : 'jpg';
       const mediaUrl = await uploadMedia(blob, 'stories', profile.id, ext);
-      const selfieUrl = frontPhoto ? await uploadMedia(frontPhoto, 'stories', profile.id, 'jpg') : null;
+      const selfieUrl = frontPhoto ? await uploadMedia(frontPhoto, 'stories', profile.id, 'jpg', 'selfies') : null;
       const { error: insertError } = await supabase.from('stories').insert({
         user_id: profile.id,
         media_url: mediaUrl,
@@ -3529,7 +3552,7 @@ function ConversationThreadScreen() {
     setBusy(true);
     try {
       const imageUrl = photo ? await uploadMedia(photo, 'messages', profile.id, 'jpg') : null;
-      const selfieUrl = selfie ? await uploadMedia(selfie, 'messages', profile.id, 'jpg') : null;
+      const selfieUrl = selfie ? await uploadMedia(selfie, 'messages', profile.id, 'jpg', 'selfies') : null;
       const { error: sendError } = await supabase.from('messages').insert({
         sender_id: profile.id, recipient_id: userId, body: text.trim(), image_url: imageUrl, selfie_url: selfieUrl,
       });
