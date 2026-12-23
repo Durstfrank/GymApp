@@ -38,7 +38,15 @@ export function latestSessionId(workout, program) {
 }
 
 export function elapsedWorkoutSeconds(startedAt, now = Date.now()) {
+  if (startedAt == null) return 0;
   return Math.max(0, Math.floor((now - startedAt) / 1000));
+}
+
+export function startWorkoutExercises(exercises) {
+  return exercises.map((exercise) => ({
+    ...exercise,
+    sets: exercise.sets.map((set) => ({ ...set, done: false })),
+  }));
 }
 
 export function formatWorkoutTime(seconds) {

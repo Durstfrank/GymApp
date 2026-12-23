@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { elapsedWorkoutSeconds, formatWorkoutTime, latestSessionId, nextSession, renameSession, withSessionIds, workoutTemplateExercises } from './programSessions.js';
+import { elapsedWorkoutSeconds, formatWorkoutTime, latestSessionId, nextSession, renameSession, startWorkoutExercises, withSessionIds, workoutTemplateExercises } from './programSessions.js';
 
 test('les séances héritées et vides restent valides et les noms ajoutés sont uniques', () => {
   const program = withSessionIds({ sessions: [{ name: 'Séance 2', exercises: [] }, { name: 'Séance 3', exercises: [] }] });
@@ -37,8 +37,15 @@ test('renommer refuse les noms vides et les doublons', () => {
 });
 
 test('le temps écoulé dépend de la date de départ et les modèles ne gardent pas les séries cochées', () => {
+  assert.equal(formatWorkoutTime(elapsedWorkoutSeconds(null, 123000)), '00:00');
   assert.equal(formatWorkoutTime(elapsedWorkoutSeconds(1000, 123000)), '02:02');
   assert.equal(elapsedWorkoutSeconds(2000, 1000), 0);
   assert.deepEqual(workoutTemplateExercises([{ name: 'Squat', sets: [{ weight: '100', reps: '8', done: true, recordId: 'record', referenceUpdate: { weight: 100 } }] }]),
     [{ name: 'Squat', sets: [{ weight: '100', reps: '8' }] }]);
+});
+
+test('démarrer réinitialise les coches sans modifier les valeurs du modèle', () => {
+  const exercises = [{ name: 'Squat', sets: [{ weight: '100', reps: '8', done: true }] }];
+  assert.deepEqual(startWorkoutExercises(exercises), [{ name: 'Squat', sets: [{ weight: '100', reps: '8', done: false }] }]);
+  assert.equal(exercises[0].sets[0].done, true);
 });
