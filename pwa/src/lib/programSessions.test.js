@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { latestSessionId, nextSession, renameSession, withSessionIds } from './programSessions.js';
+import { elapsedWorkoutSeconds, formatWorkoutTime, latestSessionId, nextSession, renameSession, withSessionIds, workoutTemplateExercises } from './programSessions.js';
 
 test('les séances héritées et vides restent valides et les noms ajoutés sont uniques', () => {
   const program = withSessionIds({ sessions: [{ name: 'Séance 2', exercises: [] }, { name: 'Séance 3', exercises: [] }] });
@@ -34,4 +34,11 @@ test('renommer refuse les noms vides et les doublons', () => {
   const sessions = [{ id: 'a', name: 'Push' }, { id: 'b', name: 'Pull' }];
   assert.ok(renameSession(sessions, 'a', '  ').error);
   assert.ok(renameSession(sessions, 'a', ' pull ').error);
+});
+
+test('le temps écoulé dépend de la date de départ et les modèles ne gardent pas les séries cochées', () => {
+  assert.equal(formatWorkoutTime(elapsedWorkoutSeconds(1000, 123000)), '02:02');
+  assert.equal(elapsedWorkoutSeconds(2000, 1000), 0);
+  assert.deepEqual(workoutTemplateExercises([{ name: 'Squat', sets: [{ weight: '100', reps: '8', done: true, recordId: 'record', referenceUpdate: { weight: 100 } }] }]),
+    [{ name: 'Squat', sets: [{ weight: '100', reps: '8' }] }]);
 });

@@ -36,3 +36,18 @@ export function latestSessionId(workout, program) {
     || (workout.program_id === program.id && workout.title === session.name)
   ))?.id || null;
 }
+
+export function elapsedWorkoutSeconds(startedAt, now = Date.now()) {
+  return Math.max(0, Math.floor((now - startedAt) / 1000));
+}
+
+export function formatWorkoutTime(seconds) {
+  return `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
+}
+
+export function workoutTemplateExercises(exercises) {
+  return exercises.map((exercise) => ({
+    ...exercise,
+    sets: exercise.sets.map(({ done, referenceUpdate, recordId, ...set }) => set),
+  }));
+}

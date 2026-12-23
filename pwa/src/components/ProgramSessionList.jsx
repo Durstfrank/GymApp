@@ -3,7 +3,7 @@ import { GripVertical, Pencil, Trash2 } from 'lucide-react';
 import { arrayMove } from '@dnd-kit/sortable';
 import { Icon } from './SvgIcons';
 
-function SessionCard({ session, latest, onOpen, onDelete, dragProps, dragging }) {
+function SessionCard({ session, latest, active, onOpen, onDelete, dragProps, dragging }) {
   const [offset, setOffset] = useState(0);
   const [swiping, setSwiping] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -96,18 +96,18 @@ function SessionCard({ session, latest, onOpen, onDelete, dragProps, dragging })
             }} />
             : <><b>{session.name}</b><button type="button" className="edit-btn icon-button" aria-label={`Renommer ${session.name}`} onClick={() => { cancelledEdit.current = false; setName(session.name); setEditing(true); }}><Pencil size={15} /></button></>}
         </div>
-        {latest && <span className="latest-session-badge">✓ Dernier fait</span>}
+        {active ? <span className="active-session-badge">En cours</span> : latest && <span className="latest-session-badge">✓ Dernier fait</span>}
       </div>
       <small>{session.duration_min} min · {session.exercises.length} exercices</small>
       <div className="session-actions">
-        <button type="button" className="button secondary" onClick={onOpen}>Ouvrir la séance <Icon name="arrow" size={15} /></button>
+        <button type="button" className="button secondary" onClick={onOpen}>{active ? 'Reprendre la séance' : 'Ouvrir la séance'} <Icon name="arrow" size={15} /></button>
         <button type="button" className="icon-button destructive-icon" aria-label={`Supprimer ${session.name}`} onClick={remove}><Trash2 size={16} /></button>
       </div>
     </div>
   </div>;
 }
 
-export function ProgramSessionList({ sessions, latestId, onOpen, onDelete, onRename, onReorder }) {
+export function ProgramSessionList({ sessions, latestId, activeId, onOpen, onDelete, onRename, onReorder }) {
   const [ordered, setOrdered] = useState(sessions);
   const [draggingId, setDraggingId] = useState(null);
   const list = useRef(null);
@@ -159,7 +159,7 @@ export function ProgramSessionList({ sessions, latestId, onOpen, onDelete, onRen
     onPointerCancel={(event) => { if (drag.current?.pointerId === event.pointerId) finishDrag(true); }}
     onLostPointerCapture={(event) => { if (drag.current?.pointerId === event.pointerId) finishDrag(true); }}>
     {ordered.map((session) => <SessionCard key={session.id} session={session}
-    latest={session.id === latestId} dragging={draggingId === session.id} onOpen={() => onOpen(session)}
+    latest={session.id === latestId} active={session.id === activeId} dragging={draggingId === session.id} onOpen={() => onOpen(session)}
     onDelete={() => onDelete(session.id)}
     dragProps={{ handle: handle(session), onRename: (name) => onRename(session.id, name) }} />)}</div>;
 }

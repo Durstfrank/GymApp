@@ -13,7 +13,7 @@ import { supabase } from './lib/supabase';
 import { useAuthStore } from './lib/authStore';
 import { asUuidOrNull } from './lib/ids';
 import { estimatedOneRm, recommendationForSet, referenceForSet, resetWorkoutExercise, resolveWorkoutSet, toggleWorkoutSet } from './lib/strength';
-import { latestSessionId, nextSession, renameSession, withSessionIds } from './lib/programSessions';
+import { elapsedWorkoutSeconds, formatWorkoutTime, latestSessionId, nextSession, renameSession, withSessionIds, workoutTemplateExercises } from './lib/programSessions';
 import { ProgramSessionList } from './components/ProgramSessionList';
 import { isStoredMedia, MEDIA_URL_REFRESH_MS, resolveMediaUrl, uploadMedia } from './lib/media';
 import { cursorFilter } from './lib/pagination';
@@ -40,6 +40,7 @@ const customProgramsStorageKey = (userId) => `axia-custom-programs:${userId}`;
 const customProgramCategoriesStorageKey = (userId) => `axia-program-categories:${userId}`;
 const programSessionOverridesKey = (userId) => `axia-program-session-overrides:${userId}`;
 const activeProgramStorageKey = (userId) => `axia-active-program:${userId}`;
+const activeWorkoutStorageKey = (userId) => `axia-active-workout:${userId}`;
 const exerciseReferencesStorageKey = (userId) => `axia-exercise-references:${userId}`;
 const customProgramTypes = [
   { id: 'force', label: 'Force', category: 'force', sets: 5, reps: '5', rest_seconds: 180 },
@@ -125,6 +126,41 @@ function readProgramSessionOverrides(userId) {
   } catch (error) {
     console.error('Impossible de charger les séances personnalisées.', error);
     throw error;
+  }
+}
+function readActiveWorkout(userId) {
+  const value = localStorage.getItem(activeWorkoutStorageKey(userId));
+  if (!value) return null;
+  const workout = JSON.parse(value);
+  if (!workout || !workout.draftId || !Number.isFinite(workout.startedAt) || !Array.isArray(workout.exercises)) {
+    throw new Error('La séance en cours ne peut pas être chargée. Les données existantes ont été conservées.');
+  }
+  return workout;
+}
+function saveActiveWorkout(userId, workout) {
+  localStorage.setItem(activeWorkoutStorageKey(userId), JSON.stringify(workout));
+  if (!workout.programId || !workout.sessionId) return;
+  const exercises = workoutTemplateExercises(workout.exercises);
+  if (workout.isCustomProgram) {
+    const stored = JSON.parse(localStorage.getItem(customProgramsStorageKey(userId)) || '[]');
+    if (!Array.isArray(stored)) throw new Error('Les programmes enregistrés sont invalides.');
+    const program = stored.find((item) => item.id === workout.programId);
+    if (!program || !Array.isArray(program.sessions)) throw new Error('Le programme de cette séance est introuvable.');
+    let found = false;
+    const sessions = withSessionIds(program).sessions.map((session) => {
+      if (session.id !== workout.sessionId) return session;
+      found = true;
+      return { ...session, exercises };
+    });
+    if (!found) throw new Error('Le modèle de cette séance est introuvable.');
+    localStorage.setItem(customProgramsStorageKey(userId), JSON.stringify(stored.map((item) => item.id === program.id ? { ...item, sessions } : item)));
+  } else {
+    const overrides = readProgramSessionOverrides(userId);
+    const original = programs.find((program) => program.id === workout.programId);
+    const sessions = overrides[workout.programId]?.sessions || (original && withSessionIds(original).sessions);
+    if (!sessions?.some((session) => session.id === workout.sessionId)) throw new Error('Le modèle de cette séance est introuvable.');
+    overrides[workout.programId] = { ...overrides[workout.programId], sessions: sessions.map((session) => session.id === workout.sessionId ? { ...session, exercises } : session) };
+    localStorage.setItem(programSessionOverridesKey(userId), JSON.stringify(overrides));
   }
 }
 function readCustomProgramCategories(userId) {
@@ -1085,13 +1121,14 @@ function OneRmSummary() {
 }
 
 function createWorkoutExercise(exercise) {
-  if (Array.isArray(exercise.sets)) return { ...exercise, sets: exercise.sets.map((set) => ({ ...set, id: set.id || crypto.randomUUID() })) };
+  if (Array.isArray(exercise.sets)) return { ...exercise, sets: exercise.sets.map((set) => ({ ...set, id: set.id || crypto.randomUUID(), recordId: asUuidOrNull(set.recordId) || crypto.randomUUID() })) };
   const setCount = Number(exercise.sets) || 3;
   return {
     ...exercise,
     recommendedReps: Number(exercise.reps) || 8,
     sets: Array.from({ length: setCount }, (_, index) => ({
       id: crypto.randomUUID(),
+      recordId: crypto.randomUUID(),
       set_number: index + 1,
       weight: '',
       reps: '',
@@ -1135,6 +1172,10 @@ function TrainScreen() {
   const [exercises, setExercises] = useState(exerciseCatalog);
   const [selectedProgramId, setSelectedProgramId] = useState(location.state?.selectedProgramId || null);
   const [activeProgramId, setActiveProgramId] = useState(() => localStorage.getItem(activeProgramStorageKey(profile.id)) || profile.active_program_id || null);
+  const [activeWorkout, setActiveWorkout] = useState(() => {
+    try { return readActiveWorkout(profile.id); } catch { return null; }
+  });
+  const [clock, setClock] = useState(Date.now);
   const [lastWorkout, setLastWorkout] = useState(null);
   const [customPrograms, setCustomPrograms] = useState(() => readCustomPrograms(profile.id));
   const [sessionOverrides, setSessionOverrides] = useState(() => {
@@ -1148,6 +1189,11 @@ function TrainScreen() {
   const [categoryDialog, setCategoryDialog] = useState(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
+  useEffect(() => {
+    if (!activeWorkout) return undefined;
+    const timer = setInterval(() => setClock(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [activeWorkout]);
   useEffect(() => {
     if (!sessionNotice) return undefined;
     const timer = setTimeout(() => setSessionNotice(''), 3500);
@@ -1219,6 +1265,15 @@ function TrainScreen() {
 
   const startSession = (program, workout) => {
     try {
+      const active = readActiveWorkout(profile.id);
+      if (active) {
+        if (active.programId !== program.id || active.sessionId !== workout.id) {
+          setError('Terminez la séance en cours avant de commencer une autre séance.');
+          return;
+        }
+        navigate('/workout', { state: active });
+        return;
+      }
       localStorage.setItem(activeProgramStorageKey(profile.id), program.id);
       setActiveProgramId(program.id);
     } catch (saveError) {
@@ -1236,18 +1291,25 @@ function TrainScreen() {
         muscle_group: exercise.muscle_group || match?.muscle_group || '',
       };
     });
-    navigate('/workout', {
-      state: {
+    const draft = {
         title: `${program.name} · ${workout.name}`,
         programName: program.name,
         programId: program.id,
+        sessionId: workout.id,
+        isCustomProgram: Boolean(program.is_custom),
+        draftId: crypto.randomUUID(),
+        startedAt: Date.now(),
         plannedDuration: workout.duration_min,
         sessionName: workout.name,
         equipment: workout.equipment || 'Banc, barres et haltères',
         difficulty: workout.difficulty || (program.days_per_week >= 5 ? 'Intermédiaire' : 'Facile'),
-        exercises: selected,
-      },
-    });
+        exercises: selected.map(createWorkoutExercise),
+    };
+    try {
+      saveActiveWorkout(profile.id, draft);
+      setActiveWorkout(draft);
+      navigate('/workout', { state: draft });
+    } catch (saveError) { setError(blankError(saveError)); }
   };
   const saveCustomProgram = (program) => {
     try {
@@ -1306,6 +1368,7 @@ function TrainScreen() {
     }
   };
   const deleteCustomProgram = (program) => {
+    if (activeWorkout?.programId === program.id) { setError('Terminez la séance en cours avant de supprimer ce programme.'); return; }
     if (!window.confirm(`Supprimer le programme « ${program.name} » ?`)) return;
     const nextPrograms = customPrograms.filter((item) => item.id !== program.id);
     try {
@@ -1369,15 +1432,19 @@ function TrainScreen() {
     <h1>{selectedProgram.name}</h1>
     <p className="muted">{selectedProgram.description}</p>
     <div className="program-detail-stats"><span>{selectedProgram.sessions.length} séances</span><span>{selectedProgram.days_per_week} jours/semaine</span><span>{selectedProgram.sessions.reduce((sum, session) => sum + Number(session.duration_min || 0), 0)} min</span></div>
+    {activeWorkout?.programId === selectedProgram.id && <button type="button" className="active-workout-banner" onClick={() => navigate('/workout', { state: activeWorkout })}>Séance en cours : {activeWorkout.sessionName} — {formatWorkoutTime(elapsedWorkoutSeconds(activeWorkout.startedAt, clock))}</button>}
     <div className="section-heading"><h2>Séances</h2><button type="button" className="button secondary program-create-button" onClick={() => saveSessions([...selectedProgram.sessions, nextSession(selectedProgram.sessions, crypto.randomUUID())], 'Séance ajoutée')}><Plus size={16} /> Ajouter</button></div>
     {sessionNotice && <p className="success" role="status">{sessionNotice}</p>}
     <ProgramSessionList key={selectedProgram.id} sessions={selectedProgram.sessions}
-      latestId={latestSessionId(lastWorkout, selectedProgram)}
+      latestId={latestSessionId(lastWorkout, selectedProgram)} activeId={activeWorkout?.programId === selectedProgram.id ? activeWorkout.sessionId : null}
       onOpen={(session) => startSession(selectedProgram, session)}
-      onDelete={(id) => saveSessions(selectedProgram.sessions.filter((session) => session.id !== id), 'Séance supprimée',
+      onDelete={(id) => id === activeWorkout?.sessionId && selectedProgram.id === activeWorkout.programId
+        ? (setError('Terminez la séance en cours avant de la supprimer.'), false)
+        : saveSessions(selectedProgram.sessions.filter((session) => session.id !== id), 'Séance supprimée',
         latestSessionId(lastWorkout, selectedProgram) === id ? lastWorkout?.id : selectedProgram.ignoredLatestWorkoutId)}
       onReorder={(sessions) => saveSessions(sessions, 'Ordre mis à jour')}
       onRename={(id, name) => {
+        if (id === activeWorkout?.sessionId && selectedProgram.id === activeWorkout.programId) { setError('Terminez la séance en cours avant de la renommer.'); return false; }
         const result = renameSession(selectedProgram.sessions, id, name, latestSessionId(lastWorkout, selectedProgram) === id ? lastWorkout?.id : null);
         if (result.error) { setError(result.error); return false; }
         return saveSessions(result.sessions, 'Séance renommée');
@@ -1423,14 +1490,14 @@ function TrainScreen() {
             <section className="program-carousel-card" key={program.id}>
               <button type="button" className={`program-visual ${visual.tone}`} onClick={() => setSelectedProgramId(program.id)} aria-label={`Ouvrir ${program.name}`}>
                 <Icon name={visual.icon} size={64} />
-                {activeProgramId === program.id && <span className="active-program-badge">En cours</span>}
+                {activeWorkout?.programId === program.id && <span className="active-program-badge">En cours</span>}
                 <span className="program-play"><Icon name="play" size={17} /></span>
               </button>
               <div className="program-carousel-content">
                 <button type="button" className="program-title-button" onClick={() => setSelectedProgramId(program.id)}>{program.name}</button>
                 <small>{program.description}</small>
                 <div><span className="difficulty-badge">{program.level || (program.is_custom ? 'Intermédiaire' : index % 2 ? 'Intermédiaire' : 'Facile')}</span><span>{program.sessions.length} séances · {program.sessions.reduce((sum, session) => sum + Number(session.duration_min || 0), 0)} min</span></div>
-                {program.is_custom && <div className="personal-program-actions"><span className="program-custom-badge">Perso</span><button type="button" className="icon-button" aria-label={`Modifier ${program.name}`} onClick={() => setShowProgramBuilder(program)}><Icon name="edit" size={17} /></button><button type="button" className="icon-button destructive-icon" aria-label={`Supprimer ${program.name}`} onClick={() => deleteCustomProgram(program)}><Icon name="trash" size={17} /></button></div>}
+                {program.is_custom && <div className="personal-program-actions"><span className="program-custom-badge">Perso</span><button type="button" className="icon-button" aria-label={`Modifier ${program.name}`} onClick={() => activeWorkout?.programId === program.id ? setError('Terminez la séance en cours avant de modifier ce programme.') : setShowProgramBuilder(program)}><Icon name="edit" size={17} /></button><button type="button" className="icon-button destructive-icon" aria-label={`Supprimer ${program.name}`} onClick={() => deleteCustomProgram(program)}><Icon name="trash" size={17} /></button></div>}
               </div>
             </section>
           );
@@ -1734,11 +1801,13 @@ function ExerciseDetailScreen() {
           setJournalError(`Référence non enregistrée sur cet appareil : ${blankError(error)}`);
         }
       }
-      workoutDrafts.set(workout.draftId, {
+      const updatedWorkout = {
         ...workout,
         updatedReferences,
         exercises: workout.exercises.map((item, position) => position === exerciseIndex ? { ...item, sets: next } : item),
-      });
+      };
+      workoutDrafts.set(workout.draftId, updatedWorkout);
+      try { saveActiveWorkout(profile.id, updatedWorkout); } catch (error) { setJournalError(blankError(error)); }
     }
     setSets(next);
   };
@@ -1757,7 +1826,6 @@ function ExerciseDetailScreen() {
     }
     const updatedWorkout = {
       ...workout,
-      seconds: (workout.seconds || 0) + seconds,
       exercises: workout.exercises.map((item, position) => position === index && sets.length ? { ...item, sets } : item),
     };
     if (workout.draftId) workoutDrafts.set(workout.draftId, updatedWorkout);
@@ -1870,18 +1938,29 @@ function SwipeableSet({ children, onDelete, onToggle, done }) {
 
 function WorkoutSessionScreen() {
   const navigate = useNavigate();
-  const { state } = useLocation();
+  const { state: routeState } = useLocation();
   const profile = useAuthStore((store) => store.profile);
+  const initial = useRef(null);
+  if (!initial.current) {
+    try {
+      const active = readActiveWorkout(profile.id);
+      initial.current = { state: active || routeState || {}, error: '' };
+    } catch (loadError) {
+      initial.current = { state: routeState || {}, error: blankError(loadError) };
+    }
+  }
+  const state = initial.current.state;
   const title = state?.title || 'Séance libre';
   const completed = useRef(isCompletedWorkout(state?.draftId)).current;
   const draftId = useRef(completed ? crypto.randomUUID() : state?.draftId || crypto.randomUUID()).current;
+  const startedAt = useRef(completed ? Date.now() : state?.startedAt || Date.now()).current;
   const [exercises, setExercises] = useState(() => (workoutDrafts.get(draftId)?.exercises || state?.exercises || [])
     .map(createWorkoutExercise).map((exercise) => completed ? resetWorkoutExercise(exercise) : exercise));
-  const [seconds, setSeconds] = useState(() => completed ? 0 : Number(workoutDrafts.get(draftId)?.seconds ?? state?.seconds) || 0);
+  const [seconds, setSeconds] = useState(() => elapsedWorkoutSeconds(startedAt));
   const [showLibrary, setShowLibrary] = useState(false);
   const [filter, setFilter] = useState('');
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
+  const [error, setError] = useState(initial.current.error);
   const [references, setReferences] = useState(() => {
     try {
       const saved = JSON.parse(localStorage.getItem(exerciseReferencesStorageKey(profile.id)) || '{}');
@@ -1899,10 +1978,19 @@ function WorkoutSessionScreen() {
     !completed && (workoutDrafts.get(draftId)?.updatedReferences || state?.updatedReferences) || {}
   ));
   useEffect(() => {
-    const timer = setInterval(() => setSeconds((value) => value + 1), 1000);
+    const timer = setInterval(() => setSeconds(elapsedWorkoutSeconds(startedAt)), 1000);
     return () => clearInterval(timer);
-  }, []);
-  const elapsed = `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
+  }, [startedAt]);
+  useEffect(() => {
+    if (initial.current.error || completed) return;
+    const workout = { ...state, title, draftId, startedAt, exercises, baseReferences, updatedReferences };
+    workoutDrafts.set(draftId, workout);
+    try { saveActiveWorkout(profile.id, workout); } catch (saveError) { setError(blankError(saveError)); }
+  }, [state, title, draftId, startedAt, exercises, baseReferences, updatedReferences, profile.id, completed]);
+  useEffect(() => {
+    if (completed) navigate('/train', { replace: true, state: { selectedProgramId: state.programId } });
+  }, [completed, navigate, state.programId]);
+  const elapsed = formatWorkoutTime(seconds);
   const addExercise = (exercise) => {
     if (!exercises.some((item) => item.name === exercise.name)) {
       setExercises((current) => [...current, {
@@ -1955,7 +2043,7 @@ function WorkoutSessionScreen() {
   };
   const addSet = (exerciseIndex) => {
     setExercises((current) => current.map((exercise, index) => index !== exerciseIndex ? exercise : ({
-      ...exercise, sets: [...exercise.sets, { id: crypto.randomUUID(), set_number: exercise.sets.length + 1, weight: '', reps: '', rest_seconds: Number(exercise.rest_seconds) || 90 }],
+      ...exercise, sets: [...exercise.sets, { id: crypto.randomUUID(), recordId: crypto.randomUUID(), set_number: exercise.sets.length + 1, weight: '', reps: '', rest_seconds: Number(exercise.rest_seconds) || 90 }],
     })));
   };
   const resetReference = (exercise) => {
@@ -1983,6 +2071,10 @@ function WorkoutSessionScreen() {
     }
   };
   const save = async () => {
+    if (initial.current.error) { setError(initial.current.error); return; }
+    try {
+      saveActiveWorkout(profile.id, { ...state, title, draftId, startedAt, exercises, baseReferences, updatedReferences });
+    } catch (saveError) { setError(blankError(saveError)); return; }
     const userId = asUuidOrNull(profile?.id);
     if (!userId) {
       setError('Le profil connecté ne possède pas un identifiant valide.');
@@ -2000,25 +2092,24 @@ function WorkoutSessionScreen() {
     }
     setBusy(true);
     setError('');
-    let workoutId;
     try {
-      const { data: workout, error: workoutError } = await supabase.from('workouts').insert({
+      const { error: workoutError } = await supabase.from('workouts').upsert({
+        id: draftId,
         user_id: userId,
         title,
-        duration_min: Math.max(1, Math.round(seconds / 60)),
-      }).select('id').single();
+        duration_min: Math.max(1, Math.round(elapsedWorkoutSeconds(startedAt) / 60)),
+      }, { onConflict: 'id', ignoreDuplicates: true });
       if (workoutError) throw workoutError;
-      workoutId = asUuidOrNull(workout?.id);
-      if (!workoutId) throw new Error('Supabase a renvoyé un identifiant de séance invalide.');
-      const { error: setsError } = await supabase.from('workout_sets').insert(resolved.map(({ exercise, exerciseOrder, set, weight, reps }) => ({
-        workout_id: workoutId,
+      const { error: setsError } = await supabase.from('workout_sets').upsert(resolved.map(({ exercise, exerciseOrder, set, weight, reps }) => ({
+        id: set.recordId,
+        workout_id: draftId,
         exercise_id: asUuidOrNull(exercise.id),
         exercise_name: exercise.name,
         exercise_order: exerciseOrder,
         set_number: set.set_number,
         weight_kg: Number((weight / 2.2046226218).toFixed(2)),
         reps,
-      })));
+      })), { onConflict: 'id', ignoreDuplicates: true });
       if (setsError) throw setsError;
       completedWorkoutDrafts.add(draftId);
       try {
@@ -2027,9 +2118,13 @@ function WorkoutSessionScreen() {
         console.error('Impossible de conserver la réinitialisation de la séance.', storageError);
       }
       workoutDrafts.delete(draftId);
+      try {
+        if (readActiveWorkout(profile.id)?.draftId === draftId) localStorage.removeItem(activeWorkoutStorageKey(profile.id));
+      } catch (storageError) {
+        console.error('La séance est enregistrée, mais son brouillon local ne peut pas être effacé.', storageError);
+      }
       navigate('/me', { replace: true, state: { workoutNotice: 'Séance enregistrée — séries réinitialisées' } });
     } catch (saveError) {
-      if (workoutId) await supabase.from('workouts').delete().eq('id', workoutId);
       setError(blankError(saveError));
     } finally { setBusy(false); }
   };
@@ -2041,11 +2136,14 @@ function WorkoutSessionScreen() {
     title,
     programName: state?.programName,
     programId: state?.programId,
+    sessionId: state?.sessionId,
+    isCustomProgram: state?.isCustomProgram,
     plannedDuration: state?.plannedDuration,
     sessionName: state?.sessionName,
     equipment: state?.equipment,
     difficulty: state?.difficulty,
     draftId,
+    startedAt,
     seconds,
     exercises,
     baseReferences,
@@ -2061,7 +2159,7 @@ function WorkoutSessionScreen() {
       <header className="training-level-header">
         <button type="button" className="training-back-button" aria-label="Retour aux programmes" onClick={() => navigate('/train', { state: { selectedProgramId: state?.programId } })}><Icon name="back" size={21} /></button>
         <span>{title}</span>
-        <span className="timer-badge"><Timer size={16} /> {elapsed}</span>
+        <span className="timer-badge"><span className="workout-live-dot" aria-label="Séance en cours" /><Timer size={16} /> {elapsed}</span>
       </header>
       <div className="workout-level-title">
         <p>{state?.programName || 'Séance libre'}</p>
