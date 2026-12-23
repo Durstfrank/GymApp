@@ -15,6 +15,7 @@ import { asUuidOrNull } from './lib/ids';
 import { estimatedOneRm, recommendationForSet, referenceForSet, resetWorkoutExercise, resolveWorkoutSet, toggleWorkoutSet } from './lib/strength';
 import { elapsedWorkoutSeconds, formatWorkoutTime, latestSessionId, nextSession, renameSession, startWorkoutExercises, withSessionIds, workoutTemplateExercises } from './lib/programSessions';
 import { ProgramSessionList } from './components/ProgramSessionList';
+import { CurrentTraining } from './components/CurrentTraining';
 import { isStoredMedia, MEDIA_URL_REFRESH_MS, resolveMediaUrl, uploadMedia } from './lib/media';
 import { cursorFilter } from './lib/pagination';
 import { PostSocialProvider, usePostSocial } from './lib/postSocial';
@@ -2329,6 +2330,8 @@ function YouScreen() {
   const signOut = useAuthStore((state) => state.signOut);
   const avatarInput = useRef(null);
   const [workouts, setWorkouts] = useState([]);
+  const [workoutHistory, setWorkoutHistory] = useState([]);
+  const [historyLoaded, setHistoryLoaded] = useState(false);
   const [streak, setStreak] = useState(0);
   const [profilePhotos, setProfilePhotos] = useState([]);
   const [selectedPhoto, setSelectedPhoto] = useState(null);
@@ -2342,27 +2345,32 @@ function YouScreen() {
   const [bmiOpen, setBmiOpen] = useState(false);
   const [loading, setLoading] = useState(true);
   const { points, error: chartError } = useStrengthHistory(profile.id, profile);
+  const trainingPrograms = useMemo(() => {
+    let overrides = {};
+    try { overrides = readProgramSessionOverrides(profile.id); } catch { overrides = {}; }
+    return [...readCustomPrograms(profile.id), ...programs.map((program) => ({ ...withSessionIds(program), ...overrides[program.id] }))];
+  }, [profile.id]);
   const loadProfileData = useCallback(async () => {
-    const [workoutResult, followersResult, followingResult, postResult] = await Promise.all([
-      supabase.from('workouts').select('id,title,duration_min,created_at').eq('user_id', profile.id).order('created_at', { ascending: false }).limit(200),
+    const [followersResult, followingResult, postResult] = await Promise.all([
       supabase.from('follows').select('following_id', { count: 'exact', head: true }).eq('following_id', profile.id),
       supabase.from('follows').select('follower_id', { count: 'exact', head: true }).eq('follower_id', profile.id),
       supabase.from('posts').select('id,user_id,photo_url,selfie_url,caption,created_at')
         .eq('user_id', profile.id).or('photo_url.not.is.null,selfie_url.not.is.null')
         .order('created_at', { ascending: false }).limit(100),
     ]);
-    const queryError = workoutResult.error || followersResult.error || followingResult.error || postResult.error;
+    const queryError = followersResult.error || followingResult.error || postResult.error;
     if (queryError) throw queryError;
-    const workoutDates = [];
+    const history = [];
     for (let offset = 0; ; offset += 1000) {
-      const { data, error: datesError } = await supabase.from('workouts').select('id,created_at')
+      const { data, error: datesError } = await supabase.from('workouts').select('id,title,program_id,duration_min,created_at')
         .eq('user_id', profile.id).order('created_at', { ascending: false }).order('id', { ascending: false })
         .range(offset, offset + 999);
       if (datesError) throw datesError;
-      workoutDates.push(...(data || []).map((workout) => workout.created_at));
+      history.push(...(data || []));
       if (!data || data.length < 1000) break;
     }
-    const workoutIds = (workoutResult.data || []).map((workout) => workout.id);
+    const recentWorkouts = history.slice(0, 200);
+    const workoutIds = recentWorkouts.map((workout) => workout.id);
     if (workoutIds.length) {
       const { data: sets, error: setsError } = await supabase.from('workout_sets')
         .select('weight_kg,reps').in('workout_id', workoutIds);
@@ -2371,8 +2379,10 @@ function YouScreen() {
     } else {
       setVolume(0);
     }
-    setWorkouts(workoutResult.data || []);
-    setStreak(workoutStreak(workoutDates));
+    setWorkouts(recentWorkouts);
+    setWorkoutHistory(history);
+    setHistoryLoaded(true);
+    setStreak(workoutStreak(history.map((workout) => workout.created_at)));
     setProfilePhotos(postResult.data || []);
     setFollowers(followersResult.count || 0);
     setFollowing(followingResult.count || 0);
@@ -2468,6 +2478,8 @@ function YouScreen() {
       <Card className="streak-card"><span aria-hidden="true">🔥</span><b>{streak} jour{streak > 1 ? 's' : ''}</b><span>de streak</span></Card>
       {bmiOpen && <BmiDialog profile={profile} onClose={() => setBmiOpen(false)} refreshProfile={refreshProfile} />}
       <Card><div className="section-heading"><div><h2>Progression de force</h2><p className="muted">Estimation 1RM par semaine · lbs</p></div></div><StrengthChart points={points} /><ErrorMessage>{chartError}</ErrorMessage></Card>
+      {historyLoaded ? <CurrentTraining workouts={workoutHistory} programs={trainingPrograms} exerciseIconName={exerciseIconName} />
+        : <section><h2>Entraînement actuel</h2><p className="muted">Impossible de charger l’historique.</p></section>}
       <Card className="profile-media-section">
         <div className="profile-media-tabs" role="tablist" aria-label="Publications du profil">
           <button type="button" role="tab" aria-selected={profileMediaTab === 'photos'} className={profileMediaTab === 'photos' ? 'active' : ''} onClick={() => setProfileMediaTab('photos')}>
@@ -2498,8 +2510,6 @@ function YouScreen() {
         ['Premier streak', streak > 0, <Flame key="streak" />], ['10 séances', workouts.length >= 10, <Trophy key="workouts" />],
         ['Force', volume >= 10000, <Dumbbell key="strength" />], ['Social', followers >= 10, <Users key="social" />],
       ].map(([label, unlocked, icon]) => <div key={label} className={`badge ${unlocked ? 'earned' : ''}`}>{icon}<span>{label}</span></div>)}</div></Card>
-      <div className="section-heading"><h2>Journal d’entraînement</h2><Link to="/train" className="link-inline">Nouvelle séance <Plus size={15} /></Link></div>
-      {workouts.slice(0, 12).map((workout) => <Card className="workout-history" key={workout.id}><span className="exercise-icon"><Dumbbell size={18} /></span><div><b>{workout.title}</b><small>{workout.duration_min || 0} min · {new Date(workout.created_at).toLocaleDateString('fr-FR')}</small></div></Card>)}
       <ErrorMessage>{error}</ErrorMessage>
       <button className="button secondary" onClick={() => signOut().catch((signOutError) => setError(blankError(signOutError)))}><LogOut size={16} /> Se déconnecter</button>
       {selectedPhoto && <div className="modal-backdrop profile-photo-modal" onClick={() => setSelectedPhoto(null)}>

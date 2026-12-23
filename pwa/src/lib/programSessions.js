@@ -59,3 +59,63 @@ export function workoutTemplateExercises(exercises) {
     sets: exercise.sets.map(({ done, referenceUpdate, recordId, ...set }) => set),
   }));
 }
+
+export function workoutProgram(workout, programs) {
+  const byId = workout.program_id && programs.find((program) => program.id === workout.program_id);
+  if (byId) return { key: `id:${byId.id}`, program: byId };
+  if (workout.program_id) return { key: `id:${workout.program_id}`, program: null };
+  const prefix = workout.title?.includes(' · ') ? workout.title.split(' · ')[0] : null;
+  const matches = prefix ? programs.filter((program) => program.name === prefix) : [];
+  if (matches.length === 1) return { key: `id:${matches[0].id}`, program: matches[0] };
+  return { key: prefix ? `name:${prefix}` : 'free', program: null };
+}
+
+export function currentProgramWorkouts(workouts, programs, now = Date.now()) {
+  if (!workouts.length) return null;
+  const sorted = [...workouts].sort((left, right) => Date.parse(right.created_at) - Date.parse(left.created_at));
+  const recent = sorted.filter((workout) => Date.parse(workout.created_at) >= now - 30 * 86400000);
+  const candidates = recent.length ? recent : sorted.slice(0, 1);
+  const groups = new Map();
+  for (const workout of candidates) {
+    const identity = workoutProgram(workout, programs);
+    const group = groups.get(identity.key) || { ...identity, count: 0 };
+    group.count += 1;
+    groups.set(identity.key, group);
+  }
+  const selected = [...groups.values()].sort((left, right) => right.count - left.count)[0];
+  return { ...selected, workouts: sorted.filter((workout) => workoutProgram(workout, programs).key === selected.key) };
+}
+
+export function summarizeExercisePerformance(sets, workouts) {
+  const workoutDates = new Map(workouts.map((workout) => [workout.id, workout.created_at]));
+  const groups = new Map();
+  const names = new Map();
+  const sorted = [...sets].sort((left, right) => (
+    Date.parse(workoutDates.get(right.workout_id)) - Date.parse(workoutDates.get(left.workout_id))
+    || Date.parse(right.created_at) - Date.parse(left.created_at)
+    || Number(right.set_number) - Number(left.set_number)
+    || String(right.id).localeCompare(String(left.id))
+   ));
+  for (const set of sorted) {
+    const name = String(set.exercise_name || '').toLocaleLowerCase('fr');
+    let group = (set.exercise_id && groups.get(set.exercise_id)) || names.get(name);
+    if (group && set.exercise_id && group.id && group.id !== set.exercise_id) group = null;
+    if (!group) group = { id: set.exercise_id, name: set.exercise_name, names: new Set(), performances: [] };
+    if (set.exercise_id) { group.id = set.exercise_id; groups.set(set.exercise_id, group); }
+    if (!names.has(name)) names.set(name, group);
+    group.names.add(name);
+    let performance = group.performances.find((item) => item.workoutId === set.workout_id);
+    if (!performance) {
+      performance = { workoutId: set.workout_id, date: workoutDates.get(set.workout_id), weightKg: set.weight_kg, reps: set.reps, sets: 0 };
+      group.performances.push(performance);
+    }
+    performance.sets += 1;
+  }
+  return [...new Set([...groups.values(), ...names.values()])];
+}
+
+export function findExercisePerformance(exercise, performances) {
+  const name = String(exercise.name || '').toLocaleLowerCase('fr');
+  return performances.find((item) => exercise.id && item.id === exercise.id)
+    || performances.find((item) => item.names.has(name));
+}
