@@ -1,6 +1,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { splitSocialText, workoutStreak } from './social.js';
+import { activeStoryGroups, splitSocialText, workoutStreak } from './social.js';
+
+test('les stories expirées ne restent pas visibles dans le cache', () => {
+  const groups = [{ userId: 'a', stories: [{ expires_at: '2026-12-24T11:00:00Z' }, { expires_at: '2026-12-24T13:00:00Z' }] },
+    { userId: 'b', stories: [{ expires_at: '2026-12-24T11:00:00Z' }] }];
+  const result = activeStoryGroups(groups, Date.parse('2026-12-24T12:00:00Z'));
+  assert.equal(result.length, 1);
+  assert.equal(result[0].stories.length, 1);
+  assert.equal(groups[0].stories.length, 2);
+});
 
 test('links mentions and hashtags without linking email addresses or trailing punctuation', () => {
   assert.deepEqual(splitSocialText('Salut @anne.marie, #Jambes ! a@b.com #musclé.'), [

@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { supabase } from './supabase';
-import { clearMediaUrlCache } from './media';
+import { setMediaCacheOwner } from './media';
 
 const profileColumns = 'id,username,display_name,avatar_url,bio,gym_bro_id,bench_1rm,deadlift_1rm,squat_1rm,gym_presence_visible,weight_kg,height_cm,bmi';
 let hasActiveProgramColumn = true;
@@ -52,6 +52,7 @@ export const useAuthStore = create((set, get) => ({
       set({ ready: true, error: error.message });
       return;
     }
+    setMediaCacheOwner(data.session?.user?.id || null);
     if (data.session?.user) {
       try {
         await ensureProfile(data.session.user);
@@ -66,7 +67,7 @@ export const useAuthStore = create((set, get) => ({
     }
 
     supabase.auth.onAuthStateChange((_event, session) => {
-      if (get().session?.user?.id !== session?.user?.id) clearMediaUrlCache();
+      if (get().session?.user?.id !== session?.user?.id) setMediaCacheOwner(session?.user?.id || null);
       set({ session, error: '' });
       if (!session?.user) {
         set({ profile: null });

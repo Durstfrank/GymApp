@@ -1,5 +1,12 @@
 export const reactions = ['❤️', '🔥', '💪', '😂'];
 
+export function activeStoryGroups(groups, now = Date.now()) {
+  return groups.map((group) => ({
+    ...group,
+    stories: group.stories.filter((story) => Date.parse(story.expires_at) > now),
+  })).filter((group) => group.stories.length);
+}
+
 export function splitSocialText(text = '') {
   const pattern = /(^|[^\p{L}\p{N}_.@#-])(@[\p{L}\p{N}_-]+(?:\.[\p{L}\p{N}_-]+)*|#[\p{L}\p{N}_]+)/gu;
   const parts = [];

@@ -1,5 +1,6 @@
 import { supabase } from './supabase';
 import { compressImage, validateMediaSize } from './imageCompression';
+import { readMediaUrlCache, writeMediaUrlCache } from './mediaUrlCache';
 
 const MEDIA_BUCKET = 'media';
 const SIGNED_URL_SECONDS = 60 * 60;
@@ -7,6 +8,7 @@ export const MEDIA_URL_REFRESH_MS = 50 * 60 * 1000;
 const signedUrlCache = new Map();
 const pendingSignedUrls = new Map();
 let cacheGeneration = 0;
+let cacheOwner = null;
 const transformations = {
   posts: { width: 600, height: 600, resize: 'cover', quality: 70 },
   selfies: { width: 200, height: 200, resize: 'cover', quality: 70 },
@@ -50,10 +52,20 @@ export function isStoredMedia(value) {
   return getStoragePath(value) !== null;
 }
 
-export function clearMediaUrlCache() {
+function sessionStorageOrNull() {
+  try { return window.sessionStorage; } catch { return null; }
+}
+
+export function setMediaCacheOwner(owner) {
   cacheGeneration += 1;
   signedUrlCache.clear();
   pendingSignedUrls.clear();
+  cacheOwner = owner || null;
+  const storage = sessionStorageOrNull();
+  if (cacheOwner) {
+    for (const [key, value] of readMediaUrlCache(storage, cacheOwner)) signedUrlCache.set(key, value);
+  }
+  writeMediaUrlCache(storage, cacheOwner, signedUrlCache);
 }
 
 export async function resolveMediaUrl(value, variant = '') {
@@ -75,7 +87,10 @@ export async function resolveMediaUrl(value, variant = '') {
     .then(({ data, error }) => {
       if (error) throw error;
       if (!data?.signedUrl) throw new Error('Supabase n’a pas généré de lien média signé.');
-      if (generation === cacheGeneration) signedUrlCache.set(cacheKey, { url: data.signedUrl, expiresAt: Date.now() + MEDIA_URL_REFRESH_MS });
+      if (generation === cacheGeneration) {
+        signedUrlCache.set(cacheKey, { url: data.signedUrl, expiresAt: Date.now() + MEDIA_URL_REFRESH_MS });
+        writeMediaUrlCache(sessionStorageOrNull(), cacheOwner, signedUrlCache);
+      }
       return data.signedUrl;
     })
     .finally(() => { if (pendingSignedUrls.get(cacheKey) === request) pendingSignedUrls.delete(cacheKey); });

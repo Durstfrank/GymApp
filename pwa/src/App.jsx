@@ -17,10 +17,10 @@ import { elapsedWorkoutSeconds, formatWorkoutTime, latestSessionId, nextSession,
 import { ProgramSessionList } from './components/ProgramSessionList';
 import { CurrentTraining } from './components/CurrentTraining';
 import { isStoredMedia, MEDIA_URL_REFRESH_MS, resolveMediaUrl, uploadMedia } from './lib/media';
-import { cursorFilter } from './lib/pagination';
+import { cursorFilter, mergeMessagePages } from './lib/pagination';
 import { PostSocialProvider, usePostSocial } from './lib/postSocial';
 import { MentionInput, SocialText } from './lib/SocialText';
-import { workoutStreak } from './lib/social';
+import { activeStoryGroups, workoutStreak } from './lib/social';
 import { Icon, SvgSprite } from './components/SvgIcons';
 import { MuscleMap } from './components/MuscleMap';
 import { exerciseCatalog, muscleGroups } from './lib/catalog';
@@ -217,13 +217,29 @@ function useMediaUrl(src, variant = '') {
   return media.src === src && media.variant === variant ? media : { url: '', error: '' };
 }
 
+function useNearViewport(src) {
+  const element = useRef(null);
+  const [visible, setVisible] = useState(false);
+  useEffect(() => {
+    if (!src || visible || !element.current) return undefined;
+    if (typeof IntersectionObserver === 'undefined') { setVisible(true); return undefined; }
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) { setVisible(true); observer.disconnect(); }
+    }, { rootMargin: '300px' });
+    observer.observe(element.current);
+    return () => observer.disconnect();
+  }, [src, visible]);
+  return { element, visible };
+}
+
 function MediaImage({ src, alt = '', ...props }) {
   const [originalSrc, setOriginalSrc] = useState('');
+  const { element, visible } = useNearViewport(src);
   const className = props.className?.toLowerCase() || '';
   const variant = className.includes('selfie') || src?.includes('/selfies/') || src?.startsWith('selfies/') ? 'selfies'
     : className.includes('story') || src?.startsWith('stories/') ? 'stories'
       : className.includes('message') || src?.startsWith('messages/') ? 'messages' : 'posts';
-  const { url, error } = useMediaUrl(src, originalSrc === src ? '' : variant);
+  const { url, error } = useMediaUrl(visible ? src : null, originalSrc === src ? '' : variant);
   const [loadedUrl, setLoadedUrl] = useState('');
   const [failedUrl, setFailedUrl] = useState('');
   if (!src) return null;
@@ -231,7 +247,7 @@ function MediaImage({ src, alt = '', ...props }) {
     if (props.className?.toLowerCase().includes('selfie')) return null;
     return <span className={`media-error ${props.className || ''}`} role="img" aria-label={`${alt || 'Média'} indisponible`}>Média indisponible</span>;
   }
-  if (!url) return <span className={`media-pending ${props.className || ''}`} aria-hidden="true" />;
+  if (!url) return <span ref={element} className={`media-pending ${props.className || ''}`} aria-hidden="true" />;
   return <img {...props} className={`${props.className || ''} ${loadedUrl === url ? 'media-loaded' : 'media-loading'}`} src={url} alt={alt} loading="lazy" decoding="async" onLoad={() => setLoadedUrl(url)} onError={() => url.includes('/render/image/sign/') ? setOriginalSrc(src) : setFailedUrl(url)} />;
 }
 
@@ -244,11 +260,12 @@ function MediaVideo({ src, ...props }) {
 
 function Avatar({ src, name, size = 42 }) {
   const [originalSrc, setOriginalSrc] = useState('');
-  const { url, error } = useMediaUrl(src, originalSrc === src ? '' : 'avatars');
+  const { element, visible } = useNearViewport(src);
+  const { url, error } = useMediaUrl(visible ? src : null, originalSrc === src ? '' : 'avatars');
   const [failedUrl, setFailedUrl] = useState('');
   return url && failedUrl !== url
     ? <img className="avatar" style={{ width: size, height: size }} src={url} alt="" loading="lazy" decoding="async" onError={() => url.includes('/render/image/sign/') ? setOriginalSrc(src) : setFailedUrl(url)} />
-    : <span className="avatar avatar-fallback" style={{ width: size, height: size }} title={error || undefined}>{initials(name)}</span>;
+    : <span ref={element} className="avatar avatar-fallback" style={{ width: size, height: size }} title={error || undefined}>{initials(name)}</span>;
 }
 
 function CompressionNotice() {
@@ -282,6 +299,9 @@ function App() {
   const [splash, setSplash] = useState(true);
 
   useEffect(() => { initialize(); }, [initialize]);
+  useEffect(() => {
+    if (!session?.user?.id) { clearStoryCache(); feedCache.clear(); feedPending.clear(); }
+  }, [session?.user?.id]);
   useEffect(() => {
     const timer = setTimeout(() => setSplash(false), 1500);
     return () => clearTimeout(timer);
@@ -422,6 +442,7 @@ function Layout() {
   const pullStartX = useRef(0);
   const pullTracking = useRef(false);
   const pullDistanceRef = useRef(0);
+  const lastPresence = useRef(null);
   const [pullDistance, setPullDistance] = useState(0);
   const [pullRefreshing, setPullRefreshing] = useState(false);
   const [pullError, setPullError] = useState('');
@@ -492,7 +513,7 @@ function Layout() {
     loadUnread();
     const channel = supabase.channel(`notifications-unread:${profile.id}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'notifications', filter: `user_id=eq.${profile.id}` }, loadUnread).subscribe();
-    const timer = window.setInterval(loadUnread, 60000);
+    const timer = window.setInterval(() => { if (!document.hidden) loadUnread(); }, 120000);
     window.addEventListener('axia:notifications-read', loadUnread);
     return () => { active = false; window.clearInterval(timer); window.removeEventListener('axia:notifications-read', loadUnread); supabase.removeChannel(channel); };
   }, [profile?.id]);
@@ -509,25 +530,34 @@ function Layout() {
     loadUnread();
     const channel = supabase.channel(`messages-unread:${profile.id}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'messages', filter: `recipient_id=eq.${profile.id}` }, loadUnread).subscribe();
-    const timer = window.setInterval(loadUnread, 60000);
+    const timer = window.setInterval(() => { if (!document.hidden) loadUnread(); }, 120000);
     window.addEventListener('axia:messages-read', loadUnread);
     return () => { active = false; window.clearInterval(timer); window.removeEventListener('axia:messages-read', loadUnread); supabase.removeChannel(channel); };
   }, [profile?.id]);
+  const isWorkoutRoute = location.pathname === '/workout';
   useEffect(() => {
     if (!profile?.id) return undefined;
     const updatePresence = async () => {
+      const status = document.hidden ? 'offline' : isWorkoutRoute ? 'workout' : 'online';
+      const previous = lastPresence.current;
+      if (previous?.userId === profile.id && previous.status === status && Date.now() - previous.at < 5000) return;
+      const sent = { userId: profile.id, status, at: Date.now() };
+      lastPresence.current = sent;
       const { error } = await supabase.from('user_presence').upsert({
         user_id: profile.id,
-        status: document.hidden ? 'offline' : location.pathname === '/workout' ? 'workout' : 'online',
+        status,
         last_seen: new Date().toISOString(),
       });
-      if (error) setPullError(`Statut de présence : ${blankError(error)}`);
+      if (error) {
+        if (lastPresence.current === sent) lastPresence.current = null;
+        setPullError(`Statut de présence : ${blankError(error)}`);
+      }
     };
     updatePresence();
-    const timer = window.setInterval(updatePresence, 60000);
+    const timer = window.setInterval(() => { if (!document.hidden) updatePresence(); }, 60000);
     document.addEventListener('visibilitychange', updatePresence);
     return () => { window.clearInterval(timer); document.removeEventListener('visibilitychange', updatePresence); };
-  }, [profile?.id, location.pathname]);
+  }, [profile?.id, isWorkoutRoute]);
 
   return (
     <>
@@ -607,33 +637,69 @@ function SortableExercise({ id, children }) {
   </div>;
 }
 
+let storyCache = { owner: null, groups: null, loadedAt: 0, pending: null };
+function clearStoryCache() {
+  storyCache = { owner: null, groups: null, loadedAt: 0, pending: null };
+}
+
 function StoryBar() {
   const navigate = useNavigate();
   const profile = useAuthStore((state) => state.profile);
-  const [stories, setStories] = useState([]);
+  const [stories, setStories] = useState(() => storyCache.owner === profile?.id && storyCache.groups
+    ? activeStoryGroups(storyCache.groups) : []);
   const [error, setError] = useState('');
-  const loadStories = useCallback(async () => {
-    const { data, error } = await supabase.from('stories').select('id,user_id,media_url,created_at,expires_at')
-      .gt('expires_at', new Date().toISOString()).order('created_at', { ascending: false }).limit(200);
-    if (error) throw error;
-    const ids = [...new Set((data || []).map((story) => story.user_id))];
-    const profiles = ids.length ? await supabase.from('profiles').select('id,display_name,username,avatar_url').in('id', ids) : { data: [] };
-    if (profiles.error) throw profiles.error;
-    const byId = new Map((profiles.data || []).map((item) => [item.id, item]));
-    const grouped = new Map();
-    (data || []).forEach((story) => {
-      const rows = grouped.get(story.user_id) || [];
-      rows.push(story);
-      grouped.set(story.user_id, rows);
-    });
-    setStories([...grouped].map(([userId, userStories]) => ({ userId, profile: byId.get(userId), stories: userStories })).filter((group) => group.profile));
-  }, []);
+  const loadStories = useCallback(async (force = false) => {
+    const owner = profile?.id;
+    if (!owner) return;
+    if (storyCache.owner !== owner) storyCache = { owner, groups: null, loadedAt: 0, pending: null };
+    if (!force && storyCache.groups && Date.now() - storyCache.loadedAt < 120000) {
+      setStories(activeStoryGroups(storyCache.groups));
+      return;
+    }
+    let request = !force && storyCache.pending;
+    if (!request) {
+      request = (async () => {
+        const { data, error } = await supabase.from('stories').select('user_id,expires_at')
+          .gt('expires_at', new Date().toISOString()).order('created_at', { ascending: false }).limit(200);
+        if (error) throw error;
+        const ids = [...new Set((data || []).map((story) => story.user_id))];
+        const profiles = ids.length ? await supabase.from('profiles').select('id,display_name,username,avatar_url').in('id', ids) : { data: [] };
+        if (profiles.error) throw profiles.error;
+        const byId = new Map((profiles.data || []).map((item) => [item.id, item]));
+        const grouped = new Map();
+        (data || []).forEach((story) => {
+          const rows = grouped.get(story.user_id) || [];
+          rows.push(story);
+          grouped.set(story.user_id, rows);
+        });
+        return [...grouped].map(([userId, userStories]) => ({ userId, profile: byId.get(userId), stories: userStories })).filter((group) => group.profile);
+      })();
+      storyCache.pending = request;
+    }
+    try {
+      const groups = await request;
+      if (storyCache.owner === owner && storyCache.pending === request) {
+        storyCache.groups = groups;
+        storyCache.loadedAt = Date.now();
+        setStories(activeStoryGroups(groups));
+        setError('');
+      }
+    } finally {
+      if (storyCache.owner === owner && storyCache.pending === request) storyCache.pending = null;
+    }
+  }, [profile?.id]);
   useEffect(() => {
     loadStories().catch((loadError) => setError(blankError(loadError)));
-    const refresh = (event) => event.detail.tasks.push(loadStories());
+    const refresh = (event) => event.detail.tasks.push(loadStories(true));
     window.addEventListener('axia:pull-refresh', refresh);
     return () => window.removeEventListener('axia:pull-refresh', refresh);
   }, [loadStories]);
+  useEffect(() => {
+    const expires = stories.flatMap((group) => group.stories.map((story) => Date.parse(story.expires_at))).filter(Number.isFinite);
+    if (!expires.length) return undefined;
+    const timer = setTimeout(() => setStories((current) => activeStoryGroups(current)), Math.max(0, Math.min(...expires) - Date.now() + 1));
+    return () => clearTimeout(timer);
+  }, [stories]);
 
   return (
     <div className="story-bar">
@@ -661,6 +727,7 @@ function StoryBar() {
 }
 
 const feedCache = new Map();
+const feedPending = new Map();
 
 function FeedScreen() {
   const profile = useAuthStore((state) => state.profile);
@@ -687,14 +754,20 @@ function FeedScreen() {
     return () => window.removeEventListener('axia:focus-search', focusSearch);
   }, [location.search, navigate]);
   const load = useCallback(async (pageCursor = null) => {
-    let request = supabase.from('posts')
-      .select(postColumns)
-      .order('created_at', { ascending: false }).order('id', { ascending: false }).limit(10);
-    if (pageCursor) request = request.or(cursorFilter(pageCursor));
-    const { data, error: feedError } = await request;
-    if (feedError) throw feedError;
-    return addPostAuthors(data || []);
-  }, []);
+    if (!pageCursor && feedPending.has(profile.id)) return feedPending.get(profile.id);
+    const request = (async () => {
+      let query = supabase.from('posts')
+        .select(postColumns)
+        .order('created_at', { ascending: false }).order('id', { ascending: false }).limit(10);
+      if (pageCursor) query = query.or(cursorFilter(pageCursor));
+      const { data, error: feedError } = await query;
+      if (feedError) throw feedError;
+      return addPostAuthors(data || []);
+    })();
+    if (!pageCursor) feedPending.set(profile.id, request);
+    try { return await request; }
+    finally { if (feedPending.get(profile.id) === request) feedPending.delete(profile.id); }
+  }, [profile.id]);
   useEffect(() => {
     if (feedCache.has(profile.id)) return undefined;
     let active = true;
@@ -3101,6 +3174,7 @@ function CreateStoryScreen() {
         expires_at: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
       });
       if (insertError) throw insertError;
+      clearStoryCache();
       navigate('/');
     } catch (publishError) { setError(blankError(publishError)); }
     finally { setBusy(false); }
@@ -3234,6 +3308,7 @@ function StoryViewerScreen() {
         .eq('id', story.id).eq('user_id', profile.id).select('id');
       if (error) throw error;
       if (!data?.length) throw new Error('La story n’a pas pu être supprimée.');
+      clearStoryCache();
 
       const remainingStories = currentGroup.stories.filter((item) => item.id !== story.id);
       if (remainingStories.length) {
@@ -3575,8 +3650,8 @@ function ConversationsScreen() {
   }, [loadThreads, loadGroups, loadSuggestions]);
   useEffect(() => {
     const timer = window.setInterval(() => {
-      loadSuggestions().catch((loadError) => setError(blankError(loadError)));
-    }, 60000);
+      if (!document.hidden) loadSuggestions().catch((loadError) => setError(blankError(loadError)));
+    }, 120000);
     return () => window.clearInterval(timer);
   }, [loadSuggestions]);
   useEffect(() => {
@@ -3724,7 +3799,7 @@ function GroupConversationScreen() {
     refresh();
     const channel = supabase.channel(`group-messages:${conversationId}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'messages', filter: `conversation_id=eq.${conversationId}` }, refresh).subscribe();
-    const timer = window.setInterval(refresh, 60000);
+    const timer = window.setInterval(() => { if (!document.hidden) refresh(); }, 120000);
     return () => { active = false; window.clearInterval(timer); supabase.removeChannel(channel); };
   }, [load, conversationId]);
   const send = async (event) => {
@@ -3767,37 +3842,84 @@ function ConversationThreadScreen() {
   const [selfie, setSelfie] = useState(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [hasOlder, setHasOlder] = useState(false);
+  const [loadingOlder, setLoadingOlder] = useState(false);
   const fileRef = useRef(null);
   const selfieRef = useRef(null);
-  const load = useCallback(async () => {
-    const [personResult, messagesResult] = await Promise.all([
-      supabase.from('profiles').select('id,display_name,username,avatar_url').eq('id', userId).single(),
-      supabase.from('messages').select('id,sender_id,recipient_id,body,image_url,selfie_url,created_at,read_at')
-        .or(`and(sender_id.eq.${profile.id},recipient_id.eq.${userId}),and(sender_id.eq.${userId},recipient_id.eq.${profile.id})`)
-        .order('created_at', { ascending: true }).limit(200),
-    ]);
-    if (personResult.error || messagesResult.error) throw personResult.error || messagesResult.error;
+  const newestRef = useRef(null);
+  const oldestRef = useRef(null);
+  const initializedRef = useRef(false);
+  const generationRef = useRef(0);
+  const fetchPage = useCallback(async (cursor = null, ascending = false) => {
+    let request = supabase.from('messages').select('id,sender_id,recipient_id,body,image_url,selfie_url,created_at,read_at')
+      .or(`and(sender_id.eq.${profile.id},recipient_id.eq.${userId}),and(sender_id.eq.${userId},recipient_id.eq.${profile.id})`)
+      .order('created_at', { ascending }).order('id', { ascending }).limit(20);
+    if (cursor) request = request.or(cursorFilter(cursor, ascending));
+    const { data, error: messagesError } = await request;
+    if (messagesError) throw messagesError;
+    return data || [];
+  }, [profile.id, userId]);
+  const refresh = useCallback(async () => {
+    const generation = generationRef.current;
+    let cursor = newestRef.current;
+    let page;
+    do {
+      page = await fetchPage(cursor, Boolean(cursor));
+      if (generation !== generationRef.current) return;
+      if (!initializedRef.current || !oldestRef.current) {
+        oldestRef.current = page.at(-1) || null;
+        setHasOlder(page.length === 20);
+        initializedRef.current = true;
+      }
+      if (page.length) {
+        setMessages((current) => mergeMessagePages(current, page));
+        const newest = cursor ? page.at(-1) : page[0];
+        newestRef.current = mergeMessagePages(newestRef.current ? [newestRef.current] : [], [newest]).at(-1);
+        cursor = newest;
+      }
+    } while (page.length === 20 && cursor && page[0] !== cursor);
     const { error: readError } = await supabase.from('messages').update({ read_at: new Date().toISOString() })
       .eq('sender_id', userId).eq('recipient_id', profile.id).is('read_at', null);
     if (readError) throw readError;
     window.dispatchEvent(new Event('axia:messages-read'));
-    return { person: personResult.data, messages: messagesResult.data || [] };
-  }, [profile.id, userId]);
+  }, [fetchPage, profile.id, userId]);
   useEffect(() => {
     let active = true;
-    const refresh = () => load().then(({ person: loadedPerson, messages: loadedMessages }) => {
-      if (active) {
-        setPerson(loadedPerson);
-        setMessages(loadedMessages);
-      }
-    }).catch((loadError) => { if (active) setError(blankError(loadError)); });
-    refresh();
+    generationRef.current += 1;
+    newestRef.current = null;
+    oldestRef.current = null;
+    initializedRef.current = false;
+    setMessages([]);
+    setPerson(null);
+    setHasOlder(false);
+    setLoadingOlder(false);
+    supabase.from('profiles').select('id,display_name,username,avatar_url').eq('id', userId).single()
+      .then(({ data, error: personError }) => {
+        if (!active) return;
+        if (personError) setError(blankError(personError));
+        else setPerson(data);
+      });
+    const update = () => refresh().catch((loadError) => { if (active) setError(blankError(loadError)); });
+    update();
     const channel = supabase.channel(`direct-messages:${profile.id}:${userId}`)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'messages', filter: `recipient_id=eq.${profile.id}` }, refresh)
-      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'messages', filter: `sender_id=eq.${profile.id}` }, refresh).subscribe();
-    const timer = setInterval(refresh, 60000);
-    return () => { active = false; clearInterval(timer); supabase.removeChannel(channel); };
-  }, [load, profile.id, userId]);
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'messages', filter: `recipient_id=eq.${profile.id}` }, update)
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'messages', filter: `sender_id=eq.${profile.id}` }, update).subscribe();
+    const timer = setInterval(() => { if (!document.hidden) update(); }, 120000);
+    return () => { active = false; generationRef.current += 1; clearInterval(timer); supabase.removeChannel(channel); };
+  }, [refresh, profile.id, userId]);
+  const loadOlder = async () => {
+    if (!oldestRef.current || loadingOlder) return;
+    const generation = generationRef.current;
+    setLoadingOlder(true);
+    try {
+      const page = await fetchPage(oldestRef.current);
+      if (generation !== generationRef.current) return;
+      setMessages((current) => mergeMessagePages(current, page));
+      oldestRef.current = page.at(-1) || oldestRef.current;
+      setHasOlder(page.length === 20);
+    } catch (loadError) { if (generation === generationRef.current) setError(blankError(loadError)); }
+    finally { if (generation === generationRef.current) setLoadingOlder(false); }
+  };
   const send = async (event) => {
     event.preventDefault();
     if (!text.trim() && !photo && !selfie) return;
@@ -3810,15 +3932,13 @@ function ConversationThreadScreen() {
       });
       if (sendError) throw sendError;
       setText(''); setPhoto(null); setSelfie(null);
-      const { person: loadedPerson, messages: loadedMessages } = await load();
-      setPerson(loadedPerson);
-      setMessages(loadedMessages);
+      await refresh();
     } catch (sendError) { setError(blankError(sendError)); }
     finally { setBusy(false); }
   };
   return <div className="page-stack conversation-page">
     <div className="conversation-heading"><Link className="button secondary" to="/inbox"><ArrowLeft size={16} /> Messages</Link><Link className="conversation-person" to={`/u/${userId}`}><Avatar src={person?.avatar_url} name={person?.display_name || person?.username} size={38} /><h1>{person?.display_name || person?.username || 'Conversation'}</h1></Link></div>
-    <div className="message-list">{messages.map((message) => <div key={message.id} className={`message-bubble ${message.sender_id === profile.id ? 'own' : ''}${message.image_url || message.selfie_url ? ' has-media' : ''}`}>{(message.image_url || message.selfie_url) && <div className="message-image"><MediaImage className="message-main-photo" src={message.image_url || message.selfie_url} alt="Photo envoyée" />{message.image_url && message.selfie_url && <MediaImage className="message-selfie" src={message.selfie_url} alt="Selfie" />}</div>}{message.body && <p>{message.body}</p>}<small>{new Date(message.created_at).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}</small></div>)}</div>
+    <div className="message-list">{hasOlder && <button className="button secondary" type="button" disabled={loadingOlder} onClick={loadOlder}>{loadingOlder ? 'Chargement…' : 'Messages précédents'}</button>}{messages.map((message) => <div key={message.id} className={`message-bubble ${message.sender_id === profile.id ? 'own' : ''}${message.image_url || message.selfie_url ? ' has-media' : ''}`}>{(message.image_url || message.selfie_url) && <div className="message-image"><MediaImage className="message-main-photo" src={message.image_url || message.selfie_url} alt="Photo envoyée" />{message.image_url && message.selfie_url && <MediaImage className="message-selfie" src={message.selfie_url} alt="Selfie" />}</div>}{message.body && <p>{message.body}</p>}<small>{new Date(message.created_at).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}</small></div>)}</div>
     <div className="conversation-composer">{(photo || selfie) && <div className="file-selected"><span>{photo ? 'Photo arrière prête' : 'Pas de photo arrière'}</span><span>{selfie ? 'Selfie prêt' : 'Selfie facultatif'}</span><button className="icon-button" onClick={() => { setPhoto(null); setSelfie(null); }} aria-label="Retirer les photos"><X size={16} /></button></div>}
       <form className="comment-form" onSubmit={send}><input ref={fileRef} type="file" accept="image/*" capture="environment" hidden onChange={(event) => { setPhoto(event.target.files?.[0] || null); event.target.value = ''; }} /><input ref={selfieRef} type="file" accept="image/*" capture="user" hidden onChange={(event) => { setSelfie(event.target.files?.[0] || null); event.target.value = ''; }} /><button type="button" className="icon-button" onClick={() => fileRef.current?.click()} aria-label="Prendre la photo arrière"><Camera size={19} /></button><button type="button" className="icon-button" onClick={() => selfieRef.current?.click()} aria-label="Ajouter un selfie en incrustation"><UserPlus size={18} /></button><input value={text} onFocus={(event) => { const input = event.currentTarget; window.setTimeout(() => input.scrollIntoView({ block: 'nearest' }), 300); }} onChange={(event) => setText(event.target.value)} placeholder="Écrire un message…" /><button className="button primary" disabled={busy || (!text.trim() && !photo && !selfie)}><Send size={17} /></button></form><ErrorMessage>{error}</ErrorMessage>
     </div>
