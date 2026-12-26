@@ -1,0 +1,5 @@
+[Unit]
+Description=GymSocial Restic
+[Service]
+Type=oneshot
+ExecStart=/bin/bash /opt/gymsocial/backup.sh

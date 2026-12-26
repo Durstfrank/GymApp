@@ -1,0 +1,7 @@
+[Unit]
+Description=GymSocial API
+[Service]
+Type=oneshot
+DynamicUser=yes
+EnvironmentFile=/opt/gymsocial/monitor.env
+ExecStart=/usr/bin/python3 /usr/local/lib/gymsocial-monitor.py
