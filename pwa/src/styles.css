@@ -394,6 +394,9 @@ label.stack, .stack label { display: flex; flex-direction: column; gap: 7px; col
 .profile-main p { margin: 3px 0; font-size: 13px; }
 .profile-counts { display: flex; gap: 5px; align-items: center; margin-top: 10px; color: var(--muted); font-size: 12px; }
 .profile-counts b { margin-left: 5px; color: #fff; }
+.profile-counts button { border: 0; background: transparent; padding: 5px 0; cursor: pointer; color: inherit; font-size: inherit; transition: opacity 0.2s ease; }
+.profile-counts button:hover { opacity: 0.85; }
+.profile-counts button:active { background: rgba(19, 34, 56, 0.13); border-radius: 4px; }
 .profile-bio-row, .profile-gymbro-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .profile-bio-row { margin-top: 5px; }
 .profile-bio-row p, .profile-gymbro-row p { min-width: 0; margin: 0; line-height: 1.45; overflow-wrap: anywhere; }
