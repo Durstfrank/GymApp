@@ -15,9 +15,48 @@ export const FALLBACK_ZONES = [
 
 export const FALLBACK_SUBZONES = {
   neck: [
-    { id: 'neck-front', zone_id: 'neck', name: 'Avant du cou', ordre: 1 },
-    { id: 'neck-back', zone_id: 'neck', name: 'Arrière du cou', ordre: 2 },
-    { id: 'neck-side', zone_id: 'neck', name: 'Côtés du cou', ordre: 3 },
+    { 
+      id: 'neck_upper_trapezius', 
+      zone_id: 'neck', 
+      name: 'Trapèze supérieur',
+      description: 'Entre la nuque et l\'épaule',
+      ordre: 1 
+    },
+    { 
+      id: 'neck_elevator_scapulae', 
+      zone_id: 'neck', 
+      name: 'Élévateur de la scapula',
+      description: 'Entre la nuque et l\'omoplate',
+      ordre: 2 
+    },
+    { 
+      id: 'neck_scm', 
+      zone_id: 'neck', 
+      name: 'SCM (Sternocléidomastoïdien)',
+      description: 'Muscle sur le côté du cou',
+      ordre: 3 
+    },
+    { 
+      id: 'neck_cervicals', 
+      zone_id: 'neck', 
+      name: 'Cervicales générales',
+      description: 'Tension globale de la nuque',
+      ordre: 4 
+    },
+    { 
+      id: 'neck_suboccipital', 
+      zone_id: 'neck', 
+      name: 'Sous-occipitaux',
+      description: 'Base du crâne et haute nuque',
+      ordre: 5 
+    },
+    { 
+      id: 'neck_jaw', 
+      zone_id: 'neck', 
+      name: 'Mâchoire & Tempes',
+      description: 'Tension de la mâchoire et tempes',
+      ordre: 6 
+    },
   ],
   'upper-back': [
     { id: 'upper-back-mid', zone_id: 'upper-back', name: 'Milieu du dos', ordre: 1 },
@@ -67,17 +106,87 @@ export const FALLBACK_SUBZONES = {
 };
 
 export const FALLBACK_EXERCISES = {
-  'neck-front': [
+  'neck_upper_trapezius': [
     {
-      id: 'neck-stretch-1',
-      subzone_id: 'neck-front',
-      name: 'Étirement du cou vers l\'avant',
+      id: 'neck-trapezius-stretch',
+      subzone_id: 'neck_upper_trapezius',
+      name: 'Étirement du trapèze',
       type: 'étirement',
       duration: 30,
-      description: 'Étirement doux de la musculature antérieure du cou',
-      steps: ['Assis(e) droit(e)', 'Incliner lentement la tête vers l\'avant', 'Maintenir 30 secondes', 'Respirer profondément'],
-      tips: ['Pas de force excessive', 'Mouvement lent et contrôlé'],
+      description: 'Étirement du trapèze supérieur',
+      steps: ['Assis(e)', 'Incliner la tête vers le côté', 'Maintenir 30 secondes'],
+      tips: ['Pas de force', 'Respirer'],
       precaution: 'Arrêter si douleur aigüe',
+      source: 'axia',
+    },
+  ],
+  'neck_elevator_scapulae': [
+    {
+      id: 'neck-elevator-stretch',
+      subzone_id: 'neck_elevator_scapulae',
+      name: 'Étirement élévateur scapula',
+      type: 'étirement',
+      duration: 30,
+      description: 'Soulager la tension de l\'élévateur',
+      steps: ['Assis(e)', 'Tourner la tête légèrement', 'Incliner vers le bas', 'Maintenir 30 secondes'],
+      tips: ['Mouvement doux', 'Pas de force'],
+      precaution: 'Consulter en cas de persistance',
+      source: 'axia',
+    },
+  ],
+  'neck_scm': [
+    {
+      id: 'neck-scm-stretch',
+      subzone_id: 'neck_scm',
+      name: 'Étirement SCM',
+      type: 'étirement',
+      duration: 30,
+      description: 'Étirement du sternocléidomastoïdien',
+      steps: ['Assis(e) droit(e)', 'Tourner la tête lentement', 'Incliner légèrement', 'Maintenir 30 secondes'],
+      tips: ['Mouvement fluide', 'Respiration normale'],
+      precaution: 'Pas de rotation brusque',
+      source: 'axia',
+    },
+  ],
+  'neck_cervicals': [
+    {
+      id: 'neck-cervical-stretch',
+      subzone_id: 'neck_cervicals',
+      name: 'Étirement cervical complet',
+      type: 'étirement',
+      duration: 45,
+      description: 'Soulager la tension générale de la nuque',
+      steps: ['Assis(e)', 'Incliner lentement vers l\'avant', 'Maintenir 45 secondes', 'Respirer profondément'],
+      tips: ['Pas de force excessive', 'Mouvement progressif'],
+      precaution: 'Arrêter immédiatement si douleur',
+      source: 'axia',
+    },
+  ],
+  'neck_suboccipital': [
+    {
+      id: 'neck-suboccipital-massage',
+      subzone_id: 'neck_suboccipital',
+      name: 'Massage sous-occipital',
+      type: 'massage',
+      duration: 60,
+      description: 'Massage de la base du crâne',
+      steps: ['Assis(e) ou allongé(e)', 'Mains derrière la tête', 'Masser doucement', '60 secondes'],
+      tips: ['Pression douce', 'Mouvements circulaires'],
+      precaution: 'Ne pas appuyer trop fort',
+      source: 'axia',
+    },
+  ],
+  'neck_jaw': [
+    {
+      id: 'neck-jaw-release',
+      subzone_id: 'neck_jaw',
+      name: 'Relaxation mâchoire',
+      type: 'relaxation',
+      duration: 30,
+      description: 'Relâcher la tension de la mâchoire',
+      steps: ['Assis(e)', 'Ouvrir lentement la bouche', 'Maintenir 30 secondes', 'Fermer doucement'],
+      tips: ['Respiration lente', 'Détendre les muscles'],
+      precaution: 'Pas de force',
       source: 'axia',
     },
   ],

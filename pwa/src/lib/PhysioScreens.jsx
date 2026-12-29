@@ -4,6 +4,7 @@ import { useNavigate } from 'react-router-dom';
 import { supabase } from './supabase';
 import { useAuthStore } from './authStore';
 import { FALLBACK_ZONES, FALLBACK_SUBZONES, FALLBACK_EXERCISES } from './physioFallbackData';
+import { getPhysioSVG, hasPhysioSVG } from './physioSVGLibrary';
 
 // ============================================================================
 // PHYSIO SCREEN - HOME
@@ -282,22 +283,64 @@ export function PhysioZonesScreen({ zoneId }) {
       </div>
 
       <div style={{ display: 'grid', gap: '0.75rem', marginBottom: '2rem' }}>
-        {subzones.map((subzone) => (
-          <button
-            key={subzone.id}
-            onClick={() => navigate(`/physio/subzones/${subzone.id}`)}
-            className="card"
-            style={{ textAlign: 'left', cursor: 'pointer' }}
-          >
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <div>
+        {subzones.map((subzone) => {
+          const svgData = getPhysioSVG(subzone.id);
+          return (
+            <button
+              key={subzone.id}
+              onClick={() => navigate(`/physio/subzones/${subzone.id}`)}
+              className="card"
+              style={{
+                textAlign: 'left',
+                cursor: 'pointer',
+                display: 'flex',
+                gap: '0.75rem',
+                alignItems: 'center',
+                transition: 'all 0.15s ease',
+              }}
+              onMouseDown={(e) => {
+                e.currentTarget.style.transform = 'scale(0.98)';
+              }}
+              onMouseUp={(e) => {
+                e.currentTarget.style.transform = 'scale(1)';
+              }}
+              onTouchStart={(e) => {
+                e.currentTarget.style.transform = 'scale(0.98)';
+              }}
+              onTouchEnd={(e) => {
+                e.currentTarget.style.transform = 'scale(1)';
+              }}
+            >
+              {/* SVG Illustration */}
+              {svgData && (
+                <div
+                  style={{
+                    width: '72px',
+                    height: '88px',
+                    flexShrink: 0,
+                    background: 'radial-gradient(ellipse at center, #132238 0%, #0A1628 100%)',
+                    border: '1px solid #1E3350',
+                    borderRadius: '12px',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    overflow: 'hidden',
+                  }}
+                  dangerouslySetInnerHTML={{ __html: svgData.svg }}
+                />
+              )}
+
+              {/* Text Content */}
+              <div style={{ flex: 1, minWidth: 0 }}>
                 <h3 style={{ fontWeight: '600', marginBottom: '0.25rem' }}>{subzone.name}</h3>
                 <p style={{ fontSize: '0.875rem', color: '#9ca3af' }}>{subzone.description}</p>
               </div>
-              <ChevronRight size={20} style={{ color: '#6b7280' }} />
-            </div>
-          </button>
-        ))}
+
+              {/* Chevron */}
+              <ChevronRight size={20} style={{ color: '#6b7280', flexShrink: 0 }} />
+            </button>
+          );
+        })}
       </div>
     </div>
   );
