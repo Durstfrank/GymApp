@@ -3,6 +3,7 @@ import { ChevronRight, Heart, Shield, Zap, BookOpen, Plus, ArrowLeft, Search } f
 import { useNavigate } from 'react-router-dom';
 import { supabase } from './supabase';
 import { useAuthStore } from './authStore';
+import { FALLBACK_ZONES, FALLBACK_SUBZONES, FALLBACK_EXERCISES } from './physioFallbackData';
 
 // ============================================================================
 // PHYSIO SCREEN - HOME
@@ -17,13 +18,23 @@ export function PhysioScreen() {
   useEffect(() => {
     const loadData = async () => {
       try {
+        console.log('[Physio] Loading zones from Supabase...');
         const { data: zonesData, error: zonesError } = await supabase
           .from('physio_zones')
           .select('*')
           .order('ordre', { ascending: true });
 
-        if (zonesError) throw zonesError;
-        setZones(zonesData || []);
+        if (zonesError) {
+          console.warn('[Physio] Error loading zones from DB:', zonesError);
+          console.log('[Physio] Using fallback zones instead');
+          setZones(FALLBACK_ZONES);
+        } else if (zonesData && zonesData.length > 0) {
+          console.log('[Physio] Loaded', zonesData.length, 'zones from DB');
+          setZones(zonesData);
+        } else {
+          console.warn('[Physio] No zones found in DB, using fallback');
+          setZones(FALLBACK_ZONES);
+        }
 
         if (profile?.id) {
           const { data: programData, error: programError } = await supabase
@@ -33,11 +44,16 @@ export function PhysioScreen() {
             .eq('is_active', true)
             .maybeSingle();
 
-          if (programError && programError.code !== 'PGRST116') throw programError;
-          setActiveProgram(programData || null);
+          if (programError && programError.code !== 'PGRST116') {
+            console.warn('[Physio] Error loading active program:', programError);
+          } else {
+            setActiveProgram(programData || null);
+          }
         }
       } catch (error) {
-        console.error('Error loading physio data:', error);
+        console.error('[Physio] Unexpected error loading physio data:', error);
+        // Always fallback to static zones on any error
+        setZones(FALLBACK_ZONES);
       } finally {
         setLoading(false);
       }
@@ -104,7 +120,13 @@ export function PhysioScreen() {
         onClick={() => zones.length > 0 && navigate(`/physio/zones/${zones[0].id}`)}
         className="button primary"
         disabled={zones.length === 0}
-        style={{ width: '100%', marginBottom: '1.5rem' }}
+        style={{ 
+          width: '100%', 
+          marginBottom: '1.5rem',
+          opacity: zones.length === 0 ? 0.5 : 1,
+          cursor: zones.length === 0 ? 'not-allowed' : 'pointer',
+        }}
+        title={zones.length === 0 ? 'Chargement des zones...' : 'Créer un nouveau programme de physio'}
       >
         <Plus size={20} style={{ marginRight: '0.5rem' }} />
         Créer un programme
@@ -185,14 +207,25 @@ export function PhysioZonesScreen({ zoneId }) {
   useEffect(() => {
     const loadData = async () => {
       try {
+        console.log('[Physio] Loading zone:', zoneId);
         const { data: zoneData, error: zoneError } = await supabase
           .from('physio_zones')
           .select('*')
           .eq('id', zoneId)
           .single();
 
-        if (zoneError) throw zoneError;
-        setZone(zoneData);
+        if (zoneError) {
+          console.warn('[Physio] Error loading zone from DB:', zoneError);
+          // Try to find zone in fallback data
+          const fallbackZone = FALLBACK_ZONES.find(z => z.id === zoneId);
+          if (fallbackZone) {
+            setZone(fallbackZone);
+          } else {
+            throw zoneError;
+          }
+        } else {
+          setZone(zoneData);
+        }
 
         const { data: subzoneData, error: subzoneError } = await supabase
           .from('physio_subzones')
@@ -200,10 +233,23 @@ export function PhysioZonesScreen({ zoneId }) {
           .eq('zone_id', zoneId)
           .order('ordre', { ascending: true });
 
-        if (subzoneError) throw subzoneError;
-        setSubzones(subzoneData || []);
+        if (subzoneError) {
+          console.warn('[Physio] Error loading subzones from DB:', subzoneError);
+          // Use fallback subzones
+          const fallbackSubzones = FALLBACK_SUBZONES[zoneId] || [];
+          if (fallbackSubzones.length > 0) {
+            console.log('[Physio] Using fallback subzones for zone', zoneId);
+            setSubzones(fallbackSubzones);
+          } else {
+            throw subzoneError;
+          }
+        } else {
+          setSubzones(subzoneData || []);
+        }
       } catch (error) {
-        console.error('Error loading zone:', error);
+        console.error('[Physio] Error loading zone:', error);
+        setZone(null);
+        setSubzones([]);
       } finally {
         setLoading(false);
       }
@@ -216,7 +262,7 @@ export function PhysioZonesScreen({ zoneId }) {
     return (
       <div className="page-stack">
         <div className="page-title">
-          <button className="button secondary icon-button" onClick={() => window.history.back()}>
+          <button className="button secondary icon-button" onClick={() => navigate(-1)}>
             <ArrowLeft size={16} />
           </button>
           <h1>Chargement...</h1>
