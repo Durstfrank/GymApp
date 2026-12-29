@@ -26,6 +26,7 @@ import { MuscleMap } from './components/MuscleMap';
 import { exerciseCatalog, muscleGroups, normalizeText, searchBilingualExercise } from './lib/catalog';
 import { exerciseSetCount, getExerciseDetails } from './lib/exerciseDetails';
 import { programs } from './data/programs';
+import { PhysioScreen, PhysioZonesScreen, PhysioSubzonesScreen } from './lib/PhysioScreens';
 
 const blankError = (error) => error?.message || 'Une erreur est survenue.';
 const postColumns = 'id,user_id,caption,photo_url,selfie_url,music_title,music_artist,likes_count,comments_count,created_at';
@@ -278,6 +279,16 @@ function CompressionNotice() {
   return count > 0 ? <div className="compression-notice" role="status">Compression...</div> : null;
 }
 
+function PhysioZonesScreenWrapper() {
+  const { zoneId } = useParams();
+  return <PhysioZonesScreen zoneId={zoneId} />;
+}
+
+function PhysioSubzonesScreenWrapper() {
+  const { subzoneId } = useParams();
+  return <PhysioSubzonesScreen subzoneId={subzoneId} />;
+}
+
 function SplashScreen() {
   useEffect(() => {
     const timer = setTimeout(() => document.documentElement.classList.add('app-ready'), 1500);
@@ -342,6 +353,9 @@ function App() {
           <Route path="inbox" element={<ConversationsScreen />} />
           <Route path="group/:conversationId" element={<GroupConversationScreen />} />
           <Route path="inbox/:userId" element={<ConversationThreadScreen />} />
+          <Route path="physio" element={<PhysioScreen />} />
+          <Route path="physio/zones/:zoneId" element={<PhysioZonesScreenWrapper />} />
+          <Route path="physio/subzones/:subzoneId" element={<PhysioSubzonesScreenWrapper />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Route>
       </Routes>
@@ -758,6 +772,7 @@ function Layout() {
       <nav className="bottom-nav">
         <NavLink to="/" icon={<Activity />} label="Accueil" />
         <NavLink to="/train" icon={<Dumbbell />} label="Train" />
+        <NavLink to="/physio" icon={<Heart />} label="Physio" />
         <NavLink to="/inbox" icon={<span className="nav-message-icon"><MessageCircle />{unreadMessages > 0 && <span className="message-count">{unreadMessages > 9 ? '9+' : unreadMessages}</span>}</span>} label="Messages" />
         <NavLink to="/me" icon={<Avatar src={profile?.avatar_url} name={profile?.display_name || profile?.username} size={29} />} label="Vous" />
       </nav>
