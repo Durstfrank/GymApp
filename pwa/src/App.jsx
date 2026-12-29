@@ -7,7 +7,7 @@ import {
   Activity, ArrowLeft, ArrowUpRight, Bell, Camera, Check, ChevronDown, ChevronRight, CircleHelp,
   Clock3, Dumbbell, Flame, Folder, FolderPlus, Grid3x3, Heart, ImagePlus, LogOut, MapPin,
   GripVertical, MessageCircle, MessageSquare, MoreHorizontal, Pencil, Plus, Search, Send, Settings, Share2,
-  Shield, Sparkles, Timer, Trash2, UserPlus, Users, X, Zap, BarChart3, Play, RefreshCw, Trophy,
+  Shield, Sparkles, Timer, Trash2, UserPlus, Users, X, Zap, BarChart3, Play, RefreshCw, Trophy, ExternalLink,
 } from 'lucide-react';
 import { supabase } from './lib/supabase';
 import { useAuthStore } from './lib/authStore';
@@ -2165,6 +2165,12 @@ function ExerciseDetailScreen() {
         {reps && <span>{reps} répétitions</span>}
         {exercise.muscle_group && <span>{exercise.muscle_group}</span>}
       </div>
+      {exercise.musclewiki_url && (
+        <a href={exercise.musclewiki_url} target="_blank" rel="noopener noreferrer" className="button secondary wide" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px', marginBottom: '16px' }}>
+          <span>Voir la vidéo</span>
+          <ExternalLink size={18} />
+        </a>
+      )}
       <section id="exercise-guide" className="exercise-detail-section">
         <h2>Description</h2><p className="exercise-detail-description">{details.description}</p>
         <ol className="exercise-steps">{details.steps.map((step, index) => <li key={`${index}-${step}`}><span>{index + 1}</span><p>{step}</p></li>)}</ol>
