@@ -23,7 +23,7 @@ import { MentionInput, SocialText } from './lib/SocialText';
 import { activeStoryGroups, workoutStreak } from './lib/social';
 import { Icon, SvgSprite } from './components/SvgIcons';
 import { MuscleMap } from './components/MuscleMap';
-import { exerciseCatalog, muscleGroups } from './lib/catalog';
+import { exerciseCatalog, muscleGroups, normalizeText, searchBilingualExercise } from './lib/catalog';
 import { exerciseSetCount, getExerciseDetails } from './lib/exerciseDetails';
 import { programs } from './data/programs';
 
@@ -1490,10 +1490,28 @@ function TrainScreen() {
     return () => window.removeEventListener('axia:pull-refresh', refresh);
   }, [loadExercises, loadLastWorkout, profile?.id, refreshProfile]);
 
-  const filtered = useMemo(() => exercises.filter((item) => (
-    (group === 'Tout' || exerciseFamilies[group]?.some((muscle) => muscle.toLowerCase() === item.muscle_group?.toLowerCase()))
-    && item.name?.toLowerCase().includes(query.toLowerCase())
-  )).sort((a, b) => Number(b.muscle_group === preferredMuscle) - Number(a.muscle_group === preferredMuscle)), [exercises, group, preferredMuscle, query]);
+  const filtered = useMemo(() => {
+    const results = exercises
+      .filter((item) => {
+        const groupMatch = group === 'Tout' || exerciseFamilies[group]?.some((muscle) => muscle.toLowerCase() === item.muscle_group?.toLowerCase());
+        if (!groupMatch) return false;
+        if (!query.trim()) return true;
+        const { match } = searchBilingualExercise(item, query);
+        return match;
+      })
+      .map((item) => {
+        const { type: matchType } = searchBilingualExercise(item, query);
+        return { item, matchType };
+      })
+      .sort((a, b) => {
+        const matchPriority = { fr: 0, en: 1, alias: 2 };
+        const priorityDiff = (matchPriority[a.matchType] || 999) - (matchPriority[b.matchType] || 999);
+        if (priorityDiff !== 0) return priorityDiff;
+        return Number(b.item.muscle_group === preferredMuscle) - Number(a.item.muscle_group === preferredMuscle);
+      })
+      .map(({ item }) => item);
+    return results;
+  }, [exercises, group, preferredMuscle, query]);
   const allPrograms = useMemo(() => [...customPrograms, ...programs.map((program) => ({
     ...withSessionIds(program), ...sessionOverrides?.[program.id],
   }))], [customPrograms, sessionOverrides]);
@@ -1756,16 +1774,55 @@ function TrainScreen() {
       <Card>
         <div className="section-heading"><div><h2>Bibliothèque d’exercices</h2><p className="muted">{exerciseCatalog.length} mouvements prêts à suivre</p></div></div>
         <label className="search-field"><Search size={18} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Rechercher un exercice" /></label>
+        {!query.trim() && (
+          <div className="chip-row" style={{ opacity: 0.7, marginBottom: '12px' }}>
+            {['bench', 'deadlift', 'pull up', 'push up', 'curl', 'squat'].map((example) => (
+              <button key={example} className="chip" onClick={() => setQuery(example)} style={{ cursor: 'pointer', border: '1px solid #2a3a52' }}>
+                {example}
+              </button>
+            ))}
+          </div>
+        )}
         <div className="chip-row">{['Tout', ...Object.keys(exerciseFamilies)].map((item) => <button key={item} data-group={item} className={`chip ${group === item ? 'selected' : ''}`} onClick={() => { setGroup(item); setPreferredMuscle(''); }}>{item}</button>)}</div>
         {exerciseFamilies[group]?.length > 1 && <div className="chip-row" aria-label="Muscle prioritaire">{exerciseFamilies[group].map((muscle) => <button key={muscle} className={`chip ${preferredMuscle === muscle ? 'selected' : ''}`} onClick={() => setPreferredMuscle((current) => current === muscle ? '' : muscle)}>{muscle}</button>)}</div>}
         <ErrorMessage>{error}</ErrorMessage>
-        <div className="exercise-list">{filtered.map((item) => (
-          <div className="exercise-row" key={`${item.id}-${item.name}`}>
-            <button type="button" className="exercise-library-open" onClick={() => navigate('/exercise', { state: { exercise: item } })}><span className={`exercise-icon ${item.muscle_group === 'Étirement' ? 'stretch-icon' : ''}`}><Icon name={exerciseIconName(item)} size={22} /></span>
-            <span className="exercise-info"><b>{item.name}</b><small>{item.description ? `${item.muscle_group} · ${item.description}` : item.muscle_group}</small></span></button>
-            <button className="icon-button accent-icon" aria-label={`Ajouter ${item.name}`} onClick={() => navigate('/workout', { state: { title: item.name, exercises: [item] } })}><Plus size={19} /></button>
+        <div className="exercise-list">{filtered.length === 0 ? (
+          <div className="empty-state" style={{ padding: '20px', textAlign: 'center', color: '#8BA3C7' }}>
+            <p><strong>Aucun exercice trouvé</strong></p>
+            <p style={{ fontSize: '14px' }}>Essaie un autre mot-clé en français ou en anglais</p>
+            <button style={{ marginTop: '12px', padding: '8px 16px', backgroundColor: '#1e6fff', color: 'white', border: 'none', borderRadius: '6px', cursor: 'pointer' }}>+ Suggérer un exercice</button>
           </div>
-        ))}</div>
+        ) : (
+          <>
+            <div style={{ padding: '12px 0', fontSize: '13px', color: '#8BA3C7' }}>
+              {query.trim() ? (
+                <span>{filtered.length} résultats{filtered.some((item) => searchBilingualExercise(item, query).type !== 'fr') ? ' · via l\'anglais' : ''}</span>
+              ) : (
+                <span>Tous les exercices ({filtered.length})</span>
+              )}
+            </div>
+            {filtered.map((item) => {
+              const { match, type: matchType } = searchBilingualExercise(item, query);
+              const showENBadge = matchType === 'en' || matchType === 'alias';
+              return (
+                <div className="exercise-row" key={`${item.id}-${item.name}`}>
+                  <button type="button" className="exercise-library-open" onClick={() => navigate('/exercise', { state: { exercise: item } })}>
+                    <span className={`exercise-icon ${item.muscle_group === 'Étirement' ? 'stretch-icon' : ''}`}><Icon name={exerciseIconName(item)} size={22} /></span>
+                    <span className="exercise-info">
+                      <b>{item.name}</b>
+                      <small style={{ display: 'flex', alignItems: 'center', gap: '8px', marginTop: '4px' }}>
+                        {showENBadge && <span style={{ background: '#1e6fff', color: 'white', fontSize: '10px', padding: '2px 6px', borderRadius: '3px', fontWeight: 'bold' }}>EN</span>}
+                        <span style={{ color: '#8BA3C7' }}>{item.name_en || (item.muscle_group === 'Étirement' ? item.description : item.muscle_group)}</span>
+                      </small>
+                      {item.description && item.muscle_group !== 'Étirement' && <small style={{ display: 'block', color: '#5a6b82', marginTop: '2px' }}>{item.muscle_group} · {item.description}</small>}
+                    </span>
+                  </button>
+                  <button className="icon-button accent-icon" aria-label={`Ajouter ${item.name}`} onClick={() => navigate('/workout', { state: { title: item.name, exercises: [item] } })}><Plus size={19} /></button>
+                </div>
+              );
+            })}
+          </>
+        )}</div>
       </Card>
     </div>
   );
@@ -2102,6 +2159,7 @@ function ExerciseDetailScreen() {
       </section>}
       <div className="exercise-detail-visual">{exercise.gif_url ? <MediaImage src={exercise.gif_url} alt={`Illustration de ${details.name}`} /> : <Icon name={exerciseIconName(exercise)} size={120} />}</div>
       <h1 className="exercise-detail-title">{details.name}</h1>
+      {exercise.name_en && <p style={{ textAlign: 'center', color: '#8BA3C7', fontSize: '14px', marginTop: '-8px' }}>{exercise.name_en}</p>}
       <div className="exercise-detail-pills">
         {setCount != null && <span>{setCount} séries</span>}
         {reps && <span>{reps} répétitions</span>}
