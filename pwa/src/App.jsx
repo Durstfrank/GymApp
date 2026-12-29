@@ -347,6 +347,7 @@ function App() {
           <Route path="story/:userId" element={<StoryViewerScreen />} />
           <Route path="leaderboard" element={<LeaderboardScreen />} />
           <Route path="notifications" element={<NotificationsScreen />} />
+          <Route path="settings" element={<SettingsScreen />} />
           <Route path="integrations" element={<IntegrationsScreen />} />
           <Route path="challenges" element={<ChallengesScreen />} />
           <Route path="contacts" element={<ContactsScreen />} />
@@ -2774,7 +2775,7 @@ function YouScreen() {
   if (loading) return <LoadingSkeleton />;
   return (
     <div className="page-stack">
-      <PageTitle action={<Link className="icon-button" to="/integrations" aria-label="Réglages"><Settings size={19} /></Link>}>Profil</PageTitle>
+      <PageTitle action={<Link className="icon-button" to="/settings" aria-label="Réglages"><Settings size={19} /></Link>}>Profil</PageTitle>
       {workoutNotice && <p className="success" role="status">{workoutNotice}</p>}
       <Card className="profile-card">
         <Avatar src={profile.avatar_url} name={profile.display_name} size={76} />
@@ -2840,6 +2841,29 @@ function YouScreen() {
           : <p className="muted">Aucune photo publiée pour l’instant.</p>)}
         {profileMediaTab === 'videos' && <p className="muted">Aucune vidéo pour l’instant.</p>}
         {profileMediaTab === 'saved' && <SavedPosts userId={profile.id} />}
+      </Card>
+      <Card>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem' }}>
+          <h2 style={{ flex: 1 }}>Programme Physio</h2>
+          {!profile.show_physio_public && (
+            <button
+              className="button-link"
+              onClick={() => navigate('/settings')}
+              style={{ display: 'flex', alignItems: 'center', gap: '0.25rem', color: '#9ca3af', fontSize: '0.875rem' }}
+              title="Vos programmes physio sont actuellement privés"
+            >
+              🔒 Privé
+            </button>
+          )}
+        </div>
+        <p className="muted" style={{ marginBottom: '1rem' }}>Vos programmes de réhabilitation et exercices</p>
+        <button
+          className="button primary"
+          onClick={() => navigate('/physio')}
+          style={{ width: '100%' }}
+        >
+          <Heart size={16} /> Voir mes programmes
+        </button>
       </Card>
       <Card><h2>Badges</h2><div className="badge-grid">{[
         ['Premier streak', streak > 0, <Flame key="streak" />], ['10 séances', workouts.length >= 10, <Trophy key="workouts" />],
@@ -3032,7 +3056,7 @@ function PublicProfileScreen() {
   const { points, error: chartError } = useStrengthHistory(id, profile || {});
   const loadPublicProfile = useCallback(async () => {
     const [profileResult, postResult, workoutResult, followerResult, followingResult] = await Promise.all([
-      supabase.from('profiles').select('id,display_name,username,avatar_url,bio,bench_1rm,deadlift_1rm,squat_1rm').eq('id', id).single(),
+      supabase.from('profiles').select('id,display_name,username,avatar_url,bio,bench_1rm,deadlift_1rm,squat_1rm,show_physio_public').eq('id', id).single(),
       supabase.from('posts').select(postColumns).eq('user_id', id).order('created_at', { ascending: false }).limit(100),
       supabase.from('workouts').select('id,title,duration_min,created_at').eq('user_id', id).order('created_at', { ascending: false }).limit(100),
       supabase.from('follows').select('following_id', { count: 'exact', head: true }).eq('following_id', id),
@@ -3703,6 +3727,116 @@ function NotificationsScreen() {
     else if (item.actor_id) navigate(`/u/${item.actor_id}`);
   };
   return <div className="page-stack"><PageTitle>Notifications</PageTitle>{error && <ErrorMessage>{error}</ErrorMessage>}{items.length ? items.map((item) => <button className={`notification-row ${item.read ? 'read' : ''}`} key={item.id} onClick={() => open(item)}><Avatar src={item.actor?.avatar_url} name={item.actor?.display_name || item.actor?.username} /><span><b>{item.actor?.display_name || item.actor?.username || 'Axia'}</b><small>{item.content || item.type || 'Nouvelle activité'}</small><small>{timeAgo(item.created_at)}</small></span>{!item.read && <i className="unread-dot" />}</button>) : !loading && <Empty>Aucune notification pour le moment.</Empty>}{hasMore && <button className="button secondary" type="button" disabled={loading} onClick={loadMore}>{loading ? 'Chargement…' : 'Charger plus'}</button>}</div>;
+}
+
+function SettingsScreen() {
+  const profile = useAuthStore((state) => state.profile);
+  const refreshProfile = useAuthStore((state) => state.refreshProfile);
+  const [showPhysioPublic, setShowPhysioPublic] = useState(profile?.show_physio_public !== false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+
+  const handlePhysioPrivacyToggle = async () => {
+    setBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      const newValue = !showPhysioPublic;
+      const { error: updateError } = await supabase
+        .from('profiles')
+        .update({ show_physio_public: newValue })
+        .eq('id', profile.id);
+      
+      if (updateError) throw updateError;
+      
+      setShowPhysioPublic(newValue);
+      await refreshProfile();
+      
+      if (newValue) {
+        setNotice('Programmes physio visibles sur votre profil public');
+      } else {
+        setNotice('Programmes physio masqués de votre profil public');
+      }
+    } catch (toggleError) {
+      setError(blankError(toggleError));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="page-stack">
+      <PageTitle>Paramètres</PageTitle>
+      {error && <ErrorMessage>{error}</ErrorMessage>}
+      {notice && <p className="success" role="status">{notice}</p>}
+      
+      <Card>
+        <div className="section-heading">
+          <div>
+            <h2>👁 Profil public</h2>
+          </div>
+        </div>
+      </Card>
+
+      <Card>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '1rem' }}>
+          <div>
+            <p style={{ fontWeight: '600', marginBottom: '0.25rem' }}>Afficher mes programmes de physio</p>
+            <p style={{ fontSize: '0.875rem', color: '#9ca3af' }}>Vos amis pourront voir où vous avez mal et les exercices que vous faites</p>
+          </div>
+          <button
+            className={`toggle-switch ${showPhysioPublic ? 'on' : 'off'}`}
+            onClick={handlePhysioPrivacyToggle}
+            disabled={busy}
+            role="switch"
+            aria-checked={showPhysioPublic}
+            aria-label={showPhysioPublic ? 'Masquer les programmes physio' : 'Afficher les programmes physio'}
+            style={{
+              display: 'inline-block',
+              width: '3rem',
+              height: '1.75rem',
+              borderRadius: '0.875rem',
+              border: 'none',
+              background: showPhysioPublic ? '#3b82f6' : '#6b7280',
+              cursor: busy ? 'not-allowed' : 'pointer',
+              transition: 'background-color 0.2s',
+              opacity: busy ? 0.6 : 1,
+              flexShrink: 0,
+            }}
+          >
+            <div
+              style={{
+                width: '1.5rem',
+                height: '1.5rem',
+                borderRadius: '0.75rem',
+                background: 'white',
+                transform: showPhysioPublic ? 'translateX(1.5rem)' : 'translateX(0.125rem)',
+                transition: 'transform 0.2s',
+                margin: '0.125rem',
+              }}
+            />
+          </button>
+        </div>
+      </Card>
+
+      <Card>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '1rem' }}>
+          <div>
+            <p style={{ fontWeight: '600', marginBottom: '0.25rem' }}>Paramètres intégrés</p>
+            <p style={{ fontSize: '0.875rem', color: '#9ca3af' }}>Gérer vos intégrations et connexions</p>
+          </div>
+          <button
+            className="button secondary icon-button"
+            onClick={() => window.location.href = '/integrations'}
+            aria-label="Ouvrir les intégrations"
+          >
+            ›
+          </button>
+        </div>
+      </Card>
+    </div>
+  );
 }
 
 function IntegrationsScreen() {
