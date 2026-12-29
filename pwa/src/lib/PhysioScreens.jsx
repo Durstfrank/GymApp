@@ -101,8 +101,9 @@ export function PhysioScreen() {
       </div>
 
       <button
-        onClick={() => navigate('/physio/zones')}
+        onClick={() => zones.length > 0 && navigate(`/physio/zones/${zones[0].id}`)}
         className="button primary"
+        disabled={zones.length === 0}
         style={{ width: '100%', marginBottom: '1.5rem' }}
       >
         <Plus size={20} style={{ marginRight: '0.5rem' }} />
