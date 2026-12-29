@@ -308,7 +308,13 @@ function App() {
   }, []);
 
   if (splash || !ready) return <SplashScreen />;
-  if (!session) return <LoginScreen />;
+  if (!session) return (
+    <Routes>
+      <Route path="/reset-password" element={<ResetPasswordScreen />} />
+      <Route path="/forgot-password" element={<ForgotPasswordScreen />} />
+      <Route path="*" element={<LoginScreen />} />
+    </Routes>
+  );
   if (!profile) return <SplashScreen />;
   return (
     <><SvgSprite /><PostSocialProvider key={profile.id} userId={profile.id}><div className="app-shell">
@@ -320,6 +326,7 @@ function App() {
           <Route path="exercise" element={<ExerciseDetailScreen />} />
           <Route path="me" element={<YouScreen />} />
           <Route path="u/:id" element={<PublicProfileScreen />} />
+          <Route path="follows/:userId/:type" element={<FollowListScreen />} />
           <Route path="member/:username" element={<MentionProfileScreen />} />
           <Route path="tag/:tag" element={<TagScreen />} />
           <Route path="post/:postId" element={<PostScreen />} />
@@ -343,6 +350,7 @@ function App() {
 }
 
 function LoginScreen() {
+  const navigate = useNavigate();
   const [signup, setSignup] = useState(false);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -419,7 +427,10 @@ function LoginScreen() {
             </div>
           </>}
           <label>Adresse e-mail<input required type="email" autoComplete="email" value={email} onChange={(event) => setEmail(event.target.value)} /></label>
-          <label>Mot de passe<input required type="password" minLength={8} autoComplete={signup ? 'new-password' : 'current-password'} value={password} onChange={(event) => setPassword(event.target.value)} /></label>
+          <div>
+            <label>Mot de passe<input required type="password" minLength={8} autoComplete={signup ? 'new-password' : 'current-password'} value={password} onChange={(event) => setPassword(event.target.value)} /></label>
+            {!signup && <button type="button" className="link-button" style={{ fontSize: '0.9em', textAlign: 'right', width: '100%', marginTop: '0.5rem', color: '#1e6fff' }} onClick={() => navigate('/forgot-password')}>Mot de passe oublié ?</button>}
+          </div>
           {error && <p className="error">{error}</p>}
           {notice && <p className="success">{notice}</p>}
           <button className="button primary wide" disabled={busy}>{busy ? 'Un instant…' : signup ? 'Créer mon compte' : 'Se connecter'}</button>
@@ -432,12 +443,133 @@ function LoginScreen() {
   );
 }
 
+function PwaInstallBanner({ prompt, onDismiss, onInstalled }) {
+  const [installing, setInstalling] = useState(false);
+  const [isIos, setIsIos] = useState(false);
+
+  useEffect(() => {
+    const checkIos = () => {
+      const userAgent = window.navigator.userAgent.toLowerCase();
+      return /iphone|ipad|ipod/.test(userAgent) && /safari/.test(userAgent);
+    };
+    setIsIos(checkIos());
+  }, []);
+
+  const handleInstall = async () => {
+    if (!prompt) return;
+    setInstalling(true);
+    try {
+      prompt.prompt();
+      const { outcome } = await prompt.userChoice;
+      if (outcome === 'accepted') {
+        localStorage.setItem('axia_pwa_installed', 'true');
+        onInstalled?.();
+      } else {
+        onDismiss?.();
+      }
+    } catch (err) {
+      console.error('Installation error:', err);
+      onDismiss?.();
+    } finally {
+      setInstalling(false);
+    }
+  };
+
+  if (isIos) {
+    return (
+      <div style={{
+        backgroundColor: '#1e3350',
+        borderBottom: '1px solid #1e6fff',
+        padding: '1rem',
+        display: 'flex',
+        justifyContent: 'space-between',
+        alignItems: 'center',
+        fontSize: '0.95em',
+        gap: '1rem',
+      }}>
+        <div>
+          <strong>Installer Axia</strong>
+          <p style={{ fontSize: '0.85em', color: '#aaa', margin: '0.25rem 0 0 0' }}>
+            Appuyez sur Partager → Sur l'écran d'accueil
+          </p>
+        </div>
+        <button
+          onClick={onDismiss}
+          style={{
+            background: 'none',
+            border: 'none',
+            color: '#1e6fff',
+            cursor: 'pointer',
+            fontSize: '1.2em',
+            padding: '0 0.5rem',
+          }}
+        >
+          ✕
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <div style={{
+      backgroundColor: '#1e3350',
+      borderBottom: '1px solid #1e6fff',
+      padding: '1rem',
+      display: 'flex',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+      gap: '1rem',
+    }}>
+      <div>
+        <strong>Installer Axia sur votre téléphone</strong>
+        <p style={{ fontSize: '0.9em', color: '#aaa', margin: '0.25rem 0 0 0' }}>
+          Accédez à l'app comme une vraie application
+        </p>
+      </div>
+      <div style={{ display: 'flex', gap: '0.5rem' }}>
+        <button
+          onClick={handleInstall}
+          disabled={installing}
+          style={{
+            backgroundColor: '#1e6fff',
+            color: 'white',
+            border: 'none',
+            borderRadius: '0.5rem',
+            padding: '0.6rem 1rem',
+            cursor: 'pointer',
+            fontSize: '0.9em',
+            fontWeight: 500,
+          }}
+        >
+          {installing ? 'Installation…' : 'Installer'}
+        </button>
+        <button
+          onClick={onDismiss}
+          style={{
+            background: 'none',
+            border: 'none',
+            color: '#1e6fff',
+            cursor: 'pointer',
+            fontSize: '1.2em',
+            padding: '0 0.5rem',
+          }}
+        >
+          ✕
+        </button>
+      </div>
+    </div>
+  );
+}
+
 function Layout() {
   const profile = useAuthStore((state) => state.profile);
   const navigate = useNavigate();
   const location = useLocation();
   const [unread, setUnread] = useState(0);
   const [unreadMessages, setUnreadMessages] = useState(0);
+  const [installPrompt, setInstallPrompt] = useState(null);
+  const [showInstallBanner, setShowInstallBanner] = useState(false);
+  const [appInstalled, setAppInstalled] = useState(false);
   const pullStartY = useRef(0);
   const pullStartX = useRef(0);
   const pullTracking = useRef(false);
@@ -535,6 +667,48 @@ function Layout() {
     return () => { active = false; window.clearInterval(timer); window.removeEventListener('axia:messages-read', loadUnread); supabase.removeChannel(channel); };
   }, [profile?.id]);
   const isWorkoutRoute = location.pathname === '/workout';
+  
+  useEffect(() => {
+    const isAlreadyInstalled = () => {
+      if (window.matchMedia('(display-mode: standalone)').matches) return true;
+      if (window.navigator.standalone === true) return true;
+      if (localStorage.getItem('axia_pwa_installed') === 'true') return true;
+      return false;
+    };
+
+    const checkBannerDismissed = () => localStorage.getItem('axia_install_banner_dismissed') === 'true';
+
+    const handleBeforeInstallPrompt = (event) => {
+      event.preventDefault();
+      if (!isAlreadyInstalled() && !checkBannerDismissed()) {
+        setInstallPrompt(event);
+        setShowInstallBanner(true);
+      }
+    };
+
+    const handleAppInstalled = () => {
+      localStorage.setItem('axia_pwa_installed', 'true');
+      setAppInstalled(true);
+      setShowInstallBanner(false);
+      setInstallPrompt(null);
+    };
+
+    if (isAlreadyInstalled()) {
+      setAppInstalled(true);
+      setShowInstallBanner(false);
+    } else if (!checkBannerDismissed()) {
+      setShowInstallBanner(true);
+    }
+
+    window.addEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
+    window.addEventListener('appinstalled', handleAppInstalled);
+
+    return () => {
+      window.removeEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
+      window.removeEventListener('appinstalled', handleAppInstalled);
+    };
+  }, []);
+
   useEffect(() => {
     if (!profile?.id) return undefined;
     const updatePresence = async () => {
@@ -561,6 +735,7 @@ function Layout() {
 
   return (
     <>
+      {showInstallBanner && !appInstalled && <PwaInstallBanner prompt={installPrompt} onDismiss={() => { localStorage.setItem('axia_install_banner_dismissed', 'true'); setShowInstallBanner(false); }} onInstalled={() => { setAppInstalled(true); setShowInstallBanner(false); }} />}
       <header className="topbar">
         <div className="topbar-actions topbar-left">
           <button className="icon-button" aria-label="Rechercher" onClick={() => {
@@ -2398,6 +2573,7 @@ function useStrengthHistory(userId, profile) {
 
 function YouScreen() {
   const location = useLocation();
+  const navigate = useNavigate();
   const profile = useAuthStore((state) => state.profile);
   const refreshProfile = useAuthStore((state) => state.refreshProfile);
   const signOut = useAuthStore((state) => state.signOut);
@@ -2526,7 +2702,14 @@ function YouScreen() {
         <div className="profile-main">
           <h2>{profile.display_name || 'Athlète Axia'}</h2>
           <p className="muted">@{profile.username}</p>
-          <div className="profile-counts"><b>{followers}</b> abonnés <b>{following}</b> abonnements</div>
+          <div className="profile-counts">
+            <button className="button-link" onClick={() => navigate(`/follows/${profile.id}/followers`)} style={{ cursor: 'pointer', color: 'inherit' }}>
+              <b>{followers}</b> abonnés <span style={{ color: '#1e6fff' }}>›</span>
+            </button>
+            <button className="button-link" onClick={() => navigate(`/follows/${profile.id}/following`)} style={{ cursor: 'pointer', color: 'inherit' }}>
+              <b>{following}</b> abonnements <span style={{ color: '#1e6fff' }}>›</span>
+            </button>
+          </div>
           <div className="profile-bio-row">
             <p>{profile.bio || <span className="muted">Aucune bio</span>}</p>
             <button type="button" className="link-button" onClick={() => setEdit(true)}>{profile.bio ? 'Modifier la bio' : 'Ajouter une bio'}</button>
@@ -2757,6 +2940,7 @@ function BmiDialog({ profile, onClose, refreshProfile }) {
 
 function PublicProfileScreen() {
   const { id } = useParams();
+  const navigate = useNavigate();
   const ownProfile = useAuthStore((state) => state.profile);
   const [profile, setProfile] = useState(null);
   const [posts, setPosts] = useState([]);
@@ -2829,9 +3013,17 @@ function PublicProfileScreen() {
     <div className="page-stack">
       <PageTitle action={<div className="profile-actions"><button className="icon-button" onClick={shareProfile} aria-label="Partager le profil"><Share2 size={19} /></button><button className="icon-button" onClick={() => history.back()} aria-label="Retour"><ArrowLeft size={19} /></button></div>}>Profil</PageTitle>
       {notice && <p className="success" role="status">{notice}</p>}
-      <Card className="profile-card"><Avatar src={profile.avatar_url} name={profile.display_name} size={76} /><div className="profile-main"><h2>{profile.display_name}</h2><p className="muted">@{profile.username}</p><div className="profile-counts"><b>{counts.followers}</b> abonnés <b>{counts.following}</b> abonnements</div></div>{ownProfile.id !== id && <div className="profile-actions public-profile-actions"><button className={`button ${following ? 'secondary' : 'primary'}`} onClick={toggleFollow}>{following ? 'Abonné ✓' : 'Suivre'}</button><Link className="button secondary" to={`/inbox/${id}`} aria-label="Envoyer un message"><MessageSquare size={17} /> Message</Link></div>}</Card>
-      <div className="tabs">{['Activités', 'Photos', 'Stats'].map((item) => <button key={item} className={tab === item ? 'active' : ''} onClick={() => setTab(item)}>{item}</button>)}</div>
+      <Card className="profile-card"><Avatar src={profile.avatar_url} name={profile.display_name} size={76} /><div className="profile-main"><h2>{profile.display_name}</h2><p className="muted">@{profile.username}</p><div className="profile-counts">
+            <button className="button-link" onClick={() => navigate(`/follows/${id}/followers`)} style={{ cursor: 'pointer', color: 'inherit' }}>
+              <b>{counts.followers}</b> abonnés <span style={{ color: '#1e6fff' }}>›</span>
+            </button>
+            <button className="button-link" onClick={() => navigate(`/follows/${id}/following`)} style={{ cursor: 'pointer', color: 'inherit' }}>
+              <b>{counts.following}</b> abonnements <span style={{ color: '#1e6fff' }}>›</span>
+            </button>
+          </div></div>{ownProfile.id !== id && <div className="profile-actions public-profile-actions"><button className={`button ${following ? 'secondary' : 'primary'}`} onClick={toggleFollow}>{following ? 'Abonné ✓' : 'Suivre'}</button><Link className="button secondary" to={`/inbox/${id}`} aria-label="Envoyer un message"><MessageSquare size={17} /> Message</Link></div>}</Card>
+      <div className="tabs">{['Activités', 'Entraînement', 'Photos', 'Stats'].map((item) => <button key={item} className={tab === item ? 'active' : ''} onClick={() => setTab(item)}>{item}</button>)}</div>
       {tab === 'Activités' && <>{posts.map((post) => <PostCard key={post.id} post={{ ...post, display_name: profile.display_name, username: profile.username, avatar_url: profile.avatar_url }} currentUserId={ownProfile.id} onDelete={deletePost} />)}{workouts.map((workout) => <Card className="workout-history" key={workout.id}><Dumbbell size={18} /><div><b>{workout.title}</b><small>{workout.duration_min || 0} min · {new Date(workout.created_at).toLocaleDateString('fr-FR')}</small></div></Card>)}</>}
+      {tab === 'Entraînement' && (workouts.length > 0 ? <Card><div className="section-heading"><div><h2>Entraînement</h2></div></div><ProgramSessionList workouts={workouts.slice(0, 10)} /></Card> : <Empty>Aucun entraînement enregistré</Empty>)}
       {tab === 'Photos' && <div className="photo-grid profile-photo-grid">{posts.filter((post) => post.photo_url || post.selfie_url).map((post) => (
         <div className="profile-photo-tile" key={post.id}>
           <div className="profile-photo-open"><MediaImage src={post.photo_url || post.selfie_url} alt="Photo publiée" /></div>
@@ -3943,4 +4135,314 @@ function ConversationThreadScreen() {
       <form className="comment-form" onSubmit={send}><input ref={fileRef} type="file" accept="image/*" capture="environment" hidden onChange={(event) => { setPhoto(event.target.files?.[0] || null); event.target.value = ''; }} /><input ref={selfieRef} type="file" accept="image/*" capture="user" hidden onChange={(event) => { setSelfie(event.target.files?.[0] || null); event.target.value = ''; }} /><button type="button" className="icon-button" onClick={() => fileRef.current?.click()} aria-label="Prendre la photo arrière"><Camera size={19} /></button><button type="button" className="icon-button" onClick={() => selfieRef.current?.click()} aria-label="Ajouter un selfie en incrustation"><UserPlus size={18} /></button><input value={text} onFocus={(event) => { const input = event.currentTarget; window.setTimeout(() => input.scrollIntoView({ block: 'nearest' }), 300); }} onChange={(event) => setText(event.target.value)} placeholder="Écrire un message…" /><button className="button primary" disabled={busy || (!text.trim() && !photo && !selfie)}><Send size={17} /></button></form><ErrorMessage>{error}</ErrorMessage>
     </div>
   </div>;
+}
+
+function FollowListScreen() {
+  const { userId, type } = useParams();
+  const navigate = useNavigate();
+  const ownProfile = useAuthStore((state) => state.profile);
+  const [profile, setProfile] = useState(null);
+  const [users, setUsers] = useState([]);
+  const [search, setSearch] = useState('');
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [offset, setOffset] = useState(0);
+  const pageSize = 50;
+  const isFollowers = type === 'followers';
+
+  const loadProfile = useCallback(async () => {
+    try {
+      const { data, error: err } = await supabase.from('profiles')
+        .select('id,display_name,username').eq('id', userId).single();
+      if (err) throw err;
+      setProfile(data);
+    } catch (err) {
+      setError(blankError(err));
+    }
+  }, [userId]);
+
+  const loadFollows = useCallback(async (pageOffset = 0) => {
+    try {
+      let query;
+      if (isFollowers) {
+        query = supabase.from('follows').select('follower_id,profiles!follows_follower_id_fkey(id,display_name,username,avatar_url)')
+          .eq('following_id', userId).range(pageOffset, pageOffset + pageSize - 1).order('created_at', { ascending: false });
+      } else {
+        query = supabase.from('follows').select('following_id,profiles!follows_following_id_fkey(id,display_name,username,avatar_url)')
+          .eq('follower_id', userId).range(pageOffset, pageOffset + pageSize - 1).order('created_at', { ascending: false });
+      }
+      const { data, error: err } = await query;
+      if (err) throw err;
+      
+      const userList = (data || []).map(row => isFollowers ? row.profiles : row.profiles);
+      if (pageOffset === 0) {
+        setUsers(userList);
+      } else {
+        setUsers(current => [...current, ...userList]);
+      }
+    } catch (err) {
+      setError(blankError(err));
+    }
+  }, [userId, isFollowers]);
+
+  useEffect(() => {
+    setLoading(true);
+    setUsers([]);
+    setOffset(0);
+    setError('');
+    Promise.all([loadProfile(), loadFollows(0)])
+      .finally(() => setLoading(false));
+  }, [userId, type, loadProfile, loadFollows]);
+
+  const loadMore = async () => {
+    if (loadingMore) return;
+    setLoadingMore(true);
+    try {
+      await loadFollows(offset + pageSize);
+      setOffset(offset + pageSize);
+    } catch (err) {
+      setError(blankError(err));
+    } finally {
+      setLoadingMore(false);
+    }
+  };
+
+  const filteredUsers = users.filter(user => 
+    user.display_name?.toLowerCase().includes(search.toLowerCase()) ||
+    user.username?.toLowerCase().includes(search.toLowerCase())
+  );
+
+  if (loading) return <LoadingSkeleton />;
+
+  const title = isFollowers ? `Abonnés de @${profile?.username}` : `Abonnements de @${profile?.username}`;
+
+  return (
+    <div className="page-stack">
+      <PageTitle action={<button className="button secondary icon-button" onClick={() => navigate(-1)} aria-label="Retour"><ArrowLeft size={16} /></button>}>{title}</PageTitle>
+      
+      <div className="search-box">
+        <Search size={18} />
+        <input 
+          type="text" 
+          placeholder="Chercher par nom ou pseudo..."
+          value={search} 
+          onChange={(e) => setSearch(e.target.value)}
+        />
+      </div>
+
+      {filteredUsers.length > 0 ? (
+        <>
+          <div style={{ color: '#999', textAlign: 'center', fontSize: '0.9em', marginBottom: '1rem' }}>
+            {filteredUsers.length} personne{filteredUsers.length > 1 ? 's' : ''}
+          </div>
+          {filteredUsers.map(user => (
+            <Card className="follow-user-card" key={user.id}>
+              <Link to={`/u/${user.id}`} className="follow-user-content">
+                <Avatar src={user.avatar_url} name={user.display_name} size={48} />
+                <div className="follow-user-info">
+                  <div><b>{user.display_name}</b></div>
+                  <div className="muted">@{user.username}</div>
+                </div>
+              </Link>
+              {ownProfile.id !== user.id && (
+                <FollowButton userId={user.id} ownProfileId={ownProfile.id} />
+              )}
+            </Card>
+          ))}
+          {users.length % pageSize === 0 && users.length > 0 && (
+            <button 
+              className="button secondary" 
+              onClick={loadMore}
+              disabled={loadingMore}
+            >
+              {loadingMore ? 'Chargement…' : 'Charger plus'}
+            </button>
+          )}
+        </>
+      ) : (
+        <Empty>
+          {isFollowers ? 'Aucun abonné' : 'Aucun abonnement'}
+        </Empty>
+      )}
+
+      {error && <ErrorMessage>{error}</ErrorMessage>}
+    </div>
+  );
+}
+
+function FollowButton({ userId, ownProfileId }) {
+  const [following, setFollowing] = useState(false);
+  const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    const checkFollowing = async () => {
+      const { data } = await supabase.from('follows')
+        .select('id').eq('follower_id', ownProfileId).eq('following_id', userId).single();
+      setFollowing(!!data);
+    };
+    checkFollowing();
+  }, [userId, ownProfileId]);
+
+  const toggleFollow = async () => {
+    setLoading(true);
+    try {
+      if (following) {
+        await supabase.from('follows')
+          .delete().eq('follower_id', ownProfileId).eq('following_id', userId);
+      } else {
+        await supabase.from('follows')
+          .insert({ follower_id: ownProfileId, following_id: userId });
+      }
+      setFollowing(!following);
+    } catch (err) {
+      console.error('Erreur:', blankError(err));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <button
+      className={`button ${following ? 'secondary' : 'primary'}`}
+      onClick={toggleFollow}
+      disabled={loading}
+      style={{ fontSize: '0.9em', padding: '0.4rem 1rem' }}
+    >
+      {following ? 'Abonné ✓' : 'Suivre'}
+    </button>
+  );
+}
+
+function ForgotPasswordScreen() {
+  const navigate = useNavigate();
+  const [email, setEmail] = useState('');
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const handleSubmit = async (event) => {
+    event.preventDefault();
+    if (!email.trim()) {
+      setError('Veuillez entrer votre adresse e-mail.');
+      return;
+    }
+    setBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      const redirectUrl = `${window.location.origin}${import.meta.env.BASE_URL}reset-password`;
+      const { error: resetError } = await supabase.auth.resetPasswordForEmail(email.trim().toLowerCase(), {
+        redirectTo: redirectUrl,
+      });
+      if (resetError) throw resetError;
+      setNotice('Si un compte existe avec cette adresse e-mail, vous recevrez un lien de réinitialisation. Vérifiez votre boîte de réception (et vos spams).');
+      setEmail('');
+    } catch (submitError) {
+      setError(blankError(submitError));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <main className="auth-page">
+      <div className="auth-card">
+        <button className="link-button" onClick={() => navigate(-1)} style={{ marginBottom: '1rem' }}>← Retour</button>
+        <h1>Mot de passe oublié</h1>
+        <p className="muted">Entre ton adresse e-mail et on t'enverra un lien pour réinitialiser ton mot de passe.</p>
+        <form onSubmit={handleSubmit} className="stack">
+          <label>Adresse e-mail<input required type="email" autoComplete="email" value={email} onChange={(event) => setEmail(event.target.value)} /></label>
+          {error && <p className="error">{error}</p>}
+          {notice && <p className="success">{notice}</p>}
+          <button className="button primary wide" disabled={busy}>{busy ? 'Un instant…' : 'Envoyer le lien'}</button>
+        </form>
+      </div>
+    </main>
+  );
+}
+
+function ResetPasswordScreen() {
+  const navigate = useNavigate();
+  const [password, setPassword] = useState('');
+  const [passwordConfirm, setPasswordConfirm] = useState('');
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [sessionLoaded, setSessionLoaded] = useState(false);
+
+  useEffect(() => {
+    const checkSession = async () => {
+      try {
+        const { data: { session }, error: sessionError } = await supabase.auth.getSession();
+        if (sessionError) throw sessionError;
+        if (!session) {
+          setError('Lien invalide ou expiré. Demandez un nouveau lien de réinitialisation.');
+        }
+        setSessionLoaded(true);
+      } catch (err) {
+        setError(blankError(err));
+        setSessionLoaded(true);
+      }
+    };
+    checkSession();
+  }, []);
+
+  const handleSubmit = async (event) => {
+    event.preventDefault();
+    if (!password || !passwordConfirm) {
+      setError('Veuillez remplir tous les champs.');
+      return;
+    }
+    if (password.length < 6) {
+      setError('Le mot de passe doit contenir au moins 6 caractères.');
+      return;
+    }
+    if (password !== passwordConfirm) {
+      setError('Les deux mots de passe ne correspondent pas.');
+      return;
+    }
+    setBusy(true);
+    setError('');
+    try {
+      const { error: updateError } = await supabase.auth.updateUser({ password });
+      if (updateError) throw updateError;
+      setNotice('Mot de passe mis à jour avec succès !');
+      setTimeout(() => navigate('/'), 2000);
+    } catch (submitError) {
+      setError(blankError(submitError));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (!sessionLoaded) return <SplashScreen />;
+
+  if (error && error.includes('invalide')) {
+    return (
+      <main className="auth-page">
+        <div className="auth-card">
+          <h1>Réinitialisation impossible</h1>
+          <p className="error" style={{ marginBottom: '1rem' }}>{error}</p>
+          <button className="button primary wide" onClick={() => navigate('/forgot-password')}>Demander un nouveau lien</button>
+        </div>
+      </main>
+    );
+  }
+
+  return (
+    <main className="auth-page">
+      <div className="auth-card">
+        <h1>Réinitialiser le mot de passe</h1>
+        <p className="muted">Entre ton nouveau mot de passe ci-dessous.</p>
+        <form onSubmit={handleSubmit} className="stack">
+          <label>Nouveau mot de passe<input required type="password" minLength={6} autoComplete="new-password" value={password} onChange={(event) => setPassword(event.target.value)} /></label>
+          <label>Confirmer le mot de passe<input required type="password" minLength={6} autoComplete="new-password" value={passwordConfirm} onChange={(event) => setPasswordConfirm(event.target.value)} /></label>
+          {error && <p className="error">{error}</p>}
+          {notice && <p className="success">{notice}</p>}
+          <button className="button primary wide" disabled={busy}>{busy ? 'Un instant…' : 'Mettre à jour le mot de passe'}</button>
+        </form>
+      </div>
+    </main>
+  );
 }
