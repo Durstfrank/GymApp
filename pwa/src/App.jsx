@@ -2646,35 +2646,66 @@ function useStrengthHistory(userId, profile) {
   const [points, setPoints] = useState([]);
   const [error, setError] = useState('');
   const load = useCallback(async () => {
-      const { data, error: setsError } = await supabase.from('workout_sets')
-        .select('exercise_name,weight_kg,reps,workout:workouts!inner(created_at,user_id)')
-        .eq('workout.user_id', userId).order('created_at', { referencedTable: 'workouts', ascending: true }).limit(2000);
-      if (setsError) throw setsError;
-      const weeks = Array.from({ length: 10 }, (_, index) => {
-        const date = new Date();
-        date.setDate(date.getDate() - (9 - index) * 7);
-        date.setHours(0, 0, 0, 0);
-        const weekStart = new Date(date);
-        weekStart.setDate(date.getDate() - date.getDay());
-        return { date: weekStart, label: weekStart.toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' }), bench: 0, deadlift: 0, squat: 0 };
-      });
-      for (const row of data || []) {
-        const name = row.exercise_name?.toLowerCase() || '';
-        const field = /bench|chest press|développé couché/i.test(name) ? 'bench'
-          : /deadlift|soulevé de terre/i.test(name) ? 'deadlift'
-            : /squat/i.test(name) ? 'squat' : null;
-        if (!field) continue;
-        const at = new Date(row.workout.created_at);
-        const week = weeks.findLast((candidate) => at >= candidate.date);
-        if (!week) continue;
-        const e1rmLbs = estimatedOneRm(Number(row.weight_kg) * 2.2046226218, row.reps);
-        week[field] = Math.max(week[field], Math.round(e1rmLbs));
+      try {
+        const { data, error: setsError } = await supabase.from('workout_sets')
+          .select('exercise_name,weight_kg,reps,workout:workouts!inner(created_at,user_id)')
+          .eq('workout.user_id', userId).order('created_at', { referencedTable: 'workouts', ascending: true }).limit(2000);
+        
+        // If query fails due to RLS or other issues, fall back to empty data (use profile 1RM only)
+        if (setsError) {
+          console.warn('[StrengthChart] Error loading workout sets:', setsError);
+          // Will use profile 1RM as fallback below
+        }
+        
+        const weeks = Array.from({ length: 10 }, (_, index) => {
+          const date = new Date();
+          date.setDate(date.getDate() - (9 - index) * 7);
+          date.setHours(0, 0, 0, 0);
+          const weekStart = new Date(date);
+          weekStart.setDate(date.getDate() - date.getDay());
+          return { date: weekStart, label: weekStart.toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' }), bench: 0, deadlift: 0, squat: 0 };
+        });
+        
+        for (const row of data || []) {
+          const name = row.exercise_name?.toLowerCase() || '';
+          const field = /bench|chest press|développé couché/i.test(name) ? 'bench'
+            : /deadlift|soulevé de terre/i.test(name) ? 'deadlift'
+              : /squat/i.test(name) ? 'squat' : null;
+          if (!field) continue;
+          const at = new Date(row.workout.created_at);
+          const week = weeks.findLast((candidate) => at >= candidate.date);
+          if (!week) continue;
+          const e1rmLbs = estimatedOneRm(Number(row.weight_kg) * 2.2046226218, row.reps);
+          week[field] = Math.max(week[field], Math.round(e1rmLbs));
+        }
+        
+        // Always fill with profile 1RM data to ensure graph is not empty
+        if (Number(profile?.bench_1rm)) weeks[0].bench = Math.max(weeks[0].bench, Number(profile.bench_1rm));
+        if (Number(profile?.deadlift_1rm)) weeks[0].deadlift = Math.max(weeks[0].deadlift, Number(profile.deadlift_1rm));
+        if (Number(profile?.squat_1rm)) weeks[0].squat = Math.max(weeks[0].squat, Number(profile.squat_1rm));
+        
+        setPoints(weeks);
+        setError('');
+      } catch (loadError) {
+        console.error('[StrengthChart] Unexpected error:', loadError);
+        // Create weeks with profile 1RM only
+        const weeks = Array.from({ length: 10 }, (_, index) => {
+          const date = new Date();
+          date.setDate(date.getDate() - (9 - index) * 7);
+          date.setHours(0, 0, 0, 0);
+          const weekStart = new Date(date);
+          weekStart.setDate(date.getDate() - date.getDay());
+          return { 
+            date: weekStart, 
+            label: weekStart.toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' }), 
+            bench: Number(profile?.bench_1rm) || 0, 
+            deadlift: Number(profile?.deadlift_1rm) || 0, 
+            squat: Number(profile?.squat_1rm) || 0 
+          };
+        });
+        setPoints(weeks);
+        setError('');
       }
-      if (!weeks[0].bench && Number(profile?.bench_1rm)) weeks[0].bench = Number(profile.bench_1rm);
-      if (!weeks[0].deadlift && Number(profile?.deadlift_1rm)) weeks[0].deadlift = Number(profile.deadlift_1rm);
-      if (!weeks[0].squat && Number(profile?.squat_1rm)) weeks[0].squat = Number(profile.squat_1rm);
-      setPoints(weeks);
-      setError('');
   }, [profile?.bench_1rm, profile?.deadlift_1rm, profile?.squat_1rm, userId]);
   useEffect(() => {
     load().catch((loadError) => setError(blankError(loadError)));
@@ -3083,6 +3114,7 @@ function PublicProfileScreen() {
   const [posts, setPosts] = useState([]);
   const [workouts, setWorkouts] = useState([]);
   const [tab, setTab] = useState('Activités');
+  const [expandedWorkoutId, setExpandedWorkoutId] = useState(null);
   const [following, setFollowing] = useState(false);
   const [counts, setCounts] = useState({ followers: 0, following: 0 });
   const [error, setError] = useState('');
@@ -3092,7 +3124,7 @@ function PublicProfileScreen() {
     const [profileResult, postResult, workoutResult, followerResult, followingResult] = await Promise.all([
       supabase.from('profiles').select('id,display_name,username,avatar_url,bio,bench_1rm,deadlift_1rm,squat_1rm,show_physio_public').eq('id', id).single(),
       supabase.from('posts').select(postColumns).eq('user_id', id).order('created_at', { ascending: false }).limit(100),
-      supabase.from('workouts').select('id,title,duration_min,created_at').eq('user_id', id).order('created_at', { ascending: false }).limit(100),
+      supabase.from('workouts').select('id,title,duration_min,created_at,workout_sets(id,exercise_name,weight_kg,reps,set_index)').eq('user_id', id).order('created_at', { ascending: false }).limit(100),
       supabase.from('follows').select('following_id', { count: 'exact', head: true }).eq('following_id', id),
       supabase.from('follows').select('follower_id', { count: 'exact', head: true }).eq('follower_id', id),
     ]);
@@ -3160,14 +3192,57 @@ function PublicProfileScreen() {
           </div></div>{ownProfile.id !== id && <div className="profile-actions public-profile-actions"><button className={`button ${following ? 'secondary' : 'primary'}`} onClick={toggleFollow}>{following ? 'Abonné ✓' : 'Suivre'}</button><Link className="button secondary" to={`/inbox/${id}`} aria-label="Envoyer un message"><MessageSquare size={17} /> Message</Link></div>}</Card>
       <div className="tabs">{['Activités', 'Entraînement', 'Photos', 'Stats'].map((item) => <button key={item} className={tab === item ? 'active' : ''} onClick={() => setTab(item)}>{item}</button>)}</div>
       {tab === 'Activités' && <>{posts.map((post) => <PostCard key={post.id} post={{ ...post, display_name: profile.display_name, username: profile.username, avatar_url: profile.avatar_url }} currentUserId={ownProfile.id} onDelete={deletePost} />)}{workouts.map((workout) => <Card className="workout-history" key={workout.id}><Dumbbell size={18} /><div><b>{workout.title}</b><small>{workout.duration_min || 0} min · {new Date(workout.created_at).toLocaleDateString('fr-FR')}</small></div></Card>)}</>}
-      {tab === 'Entraînement' && (workouts.length > 0 ? <Card><div className="section-heading"><div><h2>Entraînement</h2></div></div><ProgramSessionList workouts={workouts.slice(0, 10)} /></Card> : <Empty>Aucun entraînement enregistré</Empty>)}
+      {tab === 'Entraînement' && (workouts.length > 0 ? <div>{workouts.slice(0, 10).map((workout) => (
+        <Card key={workout.id} style={{ cursor: 'pointer' }} onClick={() => setExpandedWorkoutId(expandedWorkoutId === workout.id ? null : workout.id)}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+            <div style={{ flex: 1 }}>
+              <b>{workout.title || 'Séance sans titre'}</b>
+              <small style={{ display: 'block', color: '#8BA3C7', marginTop: '0.25rem' }}>{workout.duration_min || 0} min · {new Date(workout.created_at).toLocaleDateString('fr-FR')}</small>
+            </div>
+            <ChevronDown size={20} style={{ color: '#8BA3C7', transform: expandedWorkoutId === workout.id ? 'rotate(180deg)' : 'rotate(0deg)', transition: 'transform 0.2s' }} />
+          </div>
+          {expandedWorkoutId === workout.id && (workout.workout_sets && workout.workout_sets.length > 0 ? (
+            <div style={{ marginTop: '1rem', paddingTop: '1rem', borderTop: '1px solid #334155' }}>
+              {Object.entries(
+                workout.workout_sets.reduce((acc, set) => {
+                  const ex = set.exercise_name || 'Exercice inconnu';
+                  if (!acc[ex]) acc[ex] = [];
+                  acc[ex].push(set);
+                  return acc;
+                }, {})
+              ).map(([exercise, sets]) => (
+                <div key={exercise} style={{ marginBottom: '0.75rem' }}>
+                  <p style={{ fontSize: '0.875rem', fontWeight: '600', marginBottom: '0.25rem' }}>{exercise}</p>
+                  {sets.sort((a, b) => (a.set_index || 0) - (b.set_index || 0)).map((set, idx) => (
+                    <small key={idx} style={{ display: 'block', color: '#9ca3af', marginLeft: '0.5rem' }}>
+                      Série {(set.set_index || idx + 1)} · {Number(set.weight_kg * 2.2046226218).toFixed(0)} lbs × {set.reps} reps
+                    </small>
+                  ))}
+                </div>
+              ))}
+            </div>
+          ) : <p style={{ marginTop: '0.75rem', color: '#6b7280', fontSize: '0.875rem' }}>Aucun exercice enregistré</p>)}
+        </Card>
+      ))}</div> : <Empty>Aucun entraînement enregistré</Empty>)}
       {tab === 'Photos' && <div className="photo-grid profile-photo-grid">{posts.filter((post) => post.photo_url || post.selfie_url).map((post) => (
         <div className="profile-photo-tile" key={post.id}>
           <div className="profile-photo-open"><MediaImage src={post.photo_url || post.selfie_url} alt="Photo publiée" /></div>
           <PostOptions post={post} currentUserId={ownProfile.id} onDelete={deletePost} />
         </div>
       ))}</div>}
-      {tab === 'Stats' && <Card><div className="stat-grid"><Stat label="Séances" value={workouts.length} icon={<Dumbbell />} /><Stat label="Bench" value={`${profile.bench_1rm || 0} lbs`} icon={<Activity />} /><Stat label="Deadlift" value={`${profile.deadlift_1rm || 0} lbs`} icon={<Activity />} /><Stat label="Squat" value={`${profile.squat_1rm || 0} lbs`} icon={<Activity />} /></div><StrengthChart points={points} /><ErrorMessage>{chartError}</ErrorMessage></Card>}
+      {tab === 'Stats' && (
+        <Card>
+          <div className="stat-grid">
+            <Stat label="Séances" value={workouts.length} icon={<Dumbbell />} />
+            <Stat label="Bench" value={`${profile.bench_1rm || 0} lbs`} icon={<Activity />} />
+            <Stat label="Deadlift" value={`${profile.deadlift_1rm || 0} lbs`} icon={<Activity />} />
+            <Stat label="Squat" value={`${profile.squat_1rm || 0} lbs`} icon={<Activity />} />
+          </div>
+          <StrengthChart points={points} />
+          {!points.some((p) => p.bench || p.deadlift || p.squat) && <p style={{ marginTop: '1rem', color: '#8BA3C7', fontSize: '0.875rem', textAlign: 'center' }}>Aucune donnée de progression enregistrée</p>}
+          {chartError && <ErrorMessage>{chartError}</ErrorMessage>}
+        </Card>
+      )}
       {error && <ErrorMessage>{error}</ErrorMessage>}
     </div>
   );
