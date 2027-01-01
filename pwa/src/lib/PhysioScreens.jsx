@@ -117,21 +117,9 @@ export function PhysioScreen() {
         </section>
       </div>
 
-      <button
-        onClick={() => zones.length > 0 && navigate(`/physio/zones/${zones[0].id}`)}
-        className="button primary"
-        disabled={zones.length === 0}
-        style={{ 
-          width: '100%', 
-          marginBottom: '1.5rem',
-          opacity: zones.length === 0 ? 0.5 : 1,
-          cursor: zones.length === 0 ? 'not-allowed' : 'pointer',
-        }}
-        title={zones.length === 0 ? 'Chargement des zones...' : 'Créer un nouveau programme de physio'}
-      >
-        <Plus size={20} style={{ marginRight: '0.5rem' }} />
-        Créer un programme
-      </button>
+      <h3 style={{ fontSize: '0.875rem', fontWeight: 'bold', color: '#d1d5db', marginBottom: '1rem', letterSpacing: '0.05em', textTransform: 'uppercase' }}>
+        Sélectionnez une zone pour créer un programme
+      </h3>
 
       <h3 style={{ fontSize: '0.875rem', fontWeight: 'bold', color: '#d1d5db', marginBottom: '0.75rem', letterSpacing: '0.05em', textTransform: 'uppercase' }}>
         Zones du corps
