@@ -107,13 +107,44 @@ function SessionCard({ session, latest, active, onOpen, onDelete, dragProps, dra
   </div>;
 }
 
-export function ProgramSessionList({ sessions, latestId, activeId, onOpen, onDelete, onRename, onReorder }) {
-  const [ordered, setOrdered] = useState(sessions);
+export function ProgramSessionList({ sessions, workouts, latestId, activeId, onOpen, onDelete, onRename, onReorder, readOnly = false }) {
+  // Support two input types: sessions (with complex structure) or workouts (simple read-only)
+  const items = sessions || workouts || [];
+  const isReadOnly = readOnly || !sessions;
+  
+  if (isReadOnly && !items.length) {
+    return <p className="muted">Aucun entraînement enregistré.</p>;
+  }
+  if (!isReadOnly && !items.length) {
+    return <p className="muted">Aucune séance. Clique sur « + Ajouter » pour en créer une.</p>;
+  }
+
+  // Read-only mode: simple display for public profile
+  if (isReadOnly) {
+    return <div className="program-session-list">
+      {items.map((workout) => (
+        <div key={workout.id} className="session-wrap">
+          <div className="session-card">
+            <div className="session-header">
+              <div className="session-left">
+                <span className="session-icon"><Icon name="dumbbell" size={22} /></span>
+                <b>{workout.title || 'Séance sans titre'}</b>
+              </div>
+            </div>
+            <small>{workout.duration_min || 0} min · {new Date(workout.created_at).toLocaleDateString('fr-FR')}</small>
+          </div>
+        </div>
+      ))}
+    </div>;
+  }
+
+  // Editable mode: full interactive session list
+  const [ordered, setOrdered] = useState(items);
   const [draggingId, setDraggingId] = useState(null);
   const list = useRef(null);
-  const orderRef = useRef(sessions);
+  const orderRef = useRef(items);
   const drag = useRef(null);
-  useEffect(() => { orderRef.current = sessions; setOrdered(sessions); }, [sessions]);
+  useEffect(() => { orderRef.current = items; setOrdered(items); }, [items]);
   const setOrder = (items) => { orderRef.current = items; setOrdered(items); };
   const finishDrag = (cancelled) => {
     const current = drag.current;
@@ -141,7 +172,6 @@ export function ProgramSessionList({ sessions, latestId, activeId, onOpen, onDel
       if (onReorder(next)) setOrder(next);
     },
   });
-  if (!sessions.length) return <p className="muted">Aucune séance. Clique sur « + Ajouter » pour en créer une.</p>;
   return <div className="program-session-list" ref={list}
     onPointerMove={(event) => {
       if (!drag.current || drag.current.pointerId !== event.pointerId) return;
