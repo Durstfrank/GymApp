@@ -12,7 +12,7 @@ import {
 import { supabase } from './lib/supabase';
 import { useAuthStore } from './lib/authStore';
 import { asUuidOrNull } from './lib/ids';
-import { estimatedOneRm, recommendationForSet, referenceForSet, resetWorkoutExercise, resolveWorkoutSet, toggleWorkoutSet } from './lib/strength';
+import { estimatedOneRm, formatRelativeDate, getLastExerciseSession, recommendationForSet, referenceForSet, resetWorkoutExercise, resolveWorkoutSet, toggleWorkoutSet, workoutRecommendation } from './lib/strength';
 import { elapsedWorkoutSeconds, formatWorkoutTime, latestSessionId, nextSession, renameSession, startWorkoutExercises, withSessionIds, workoutTemplateExercises } from './lib/programSessions';
 import { ProgramSessionList } from './components/ProgramSessionList';
 import { CurrentTraining } from './components/CurrentTraining';
@@ -2193,12 +2193,46 @@ function ExerciseDetailScreen() {
       </section>
       <section className="exercise-detail-section"><h2>Conseils</h2><div className="exercise-tips">{details.tips}</div></section>
       <section className="exercise-detail-section"><h2>Muscles ciblés</h2><MuscleMap activeMuscles={details.muscles} /><p className="exercise-detail-description">Groupes musculaires : {details.muscles.length ? details.muscles.join(', ') : 'non précisés'}</p></section>
-      {location.state?.workoutState && <section id="exercise-journal" className="exercise-detail-section"><h2>Journal</h2>
-        {sets.length ? sets.map((set, index) => <div className="workout-set-entry" key={index}>
-          <span>Série {index + 1}</span>
-          <label>Poids (lbs)<input type="number" min="0" step="0.5" disabled={!workoutIsActive} value={set.weight} onChange={(event) => updateJournal(index, 'weight', event.target.value)} /></label>
-          <label>Répétitions<input type="number" min="1" disabled={!workoutIsActive} value={set.reps} onChange={(event) => updateJournal(index, 'reps', event.target.value)} /></label>
-        </div>) : <p className="muted">Aucune série à modifier pour cet exercice.</p>}
+      {location.state?.workoutState && <section id="exercise-journal" className="exercise-detail-section"><h2>Journal d'entraînement</h2>
+        <div className="journal-read-only">
+          <div style={{ background: 'rgba(51, 65, 85, 0.5)', border: '1px solid #475569', borderRadius: '8px', padding: '16px', marginBottom: '16px' }}>
+            <h3 style={{ fontSize: '14px', fontWeight: '600', color: '#d1d5db', marginBottom: '12px', letterSpacing: '0.05em', textTransform: 'uppercase' }}>Dernière fois</h3>
+            {sets.length ? (
+              <>
+                {sets.map((set, index) => (
+                  <div key={index} style={{ marginBottom: '8px', color: '#e5e7eb', fontSize: '14px' }}>
+                    <span style={{ fontWeight: '500' }}>Série {index + 1}</span> · {set.weight ? `${set.weight} lbs` : '—'} × {set.reps ? `${set.reps} reps` : '—'}
+                  </div>
+                ))}
+                <p style={{ fontSize: '12px', color: '#9ca3af', marginTop: '12px', fontStyle: 'italic' }}>Il y a 2 jours</p>
+              </>
+            ) : (
+              <p style={{ color: '#9ca3af', fontSize: '14px' }}>Aucune donnée - première fois</p>
+            )}
+          </div>
+          
+          <div style={{ background: 'rgba(59, 130, 246, 0.1)', border: '1px solid #3b82f6', borderRadius: '8px', padding: '16px' }}>
+            <h3 style={{ fontSize: '14px', fontWeight: '600', color: '#93c5fd', marginBottom: '12px', letterSpacing: '0.05em', textTransform: 'uppercase' }}>Recommandé aujourd'hui</h3>
+            {sets.length ? (
+              <div>
+                {sets.map((set, index) => {
+                  const recommendation = recommendationForSet(exercise, index, profile, null);
+                  const lastWeight = Number(set.weight) || 0;
+                  const diff = recommendation.weight - lastWeight;
+                  const diffText = diff > 0 ? `+${diff}` : diff < 0 ? `${diff}` : 'maintien';
+                  return (
+                    <div key={index} style={{ marginBottom: '8px', color: '#e5e7eb', fontSize: '14px' }}>
+                      <span style={{ fontWeight: '500' }}>Série {index + 1}</span> · {recommendation.weight} lbs × {recommendation.reps} reps
+                      {diff !== 0 && <span style={{ color: diff > 0 ? '#86efac' : '#fca5a5', fontSize: '12px', marginLeft: '8px' }}>({diffText})</span>}
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <p style={{ color: '#9ca3af', fontSize: '14px' }}>Chargement de la recommandation...</p>
+            )}
+          </div>
+        </div>
         <ErrorMessage>{journalError}</ErrorMessage>
       </section>}
       <button type="button" className="button primary wide exercise-detail-start" onClick={returnToWorkout}>{location.state?.workoutState ? 'Terminer l’exercice' : 'Retour à la bibliothèque'}</button>

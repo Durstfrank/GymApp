@@ -82,3 +82,39 @@ export function estimatedOneRm(weight, reps) {
   const count = Number(reps);
   return load > 0 && count > 0 ? load * (1 + count / 30) : 0;
 }
+
+export function formatRelativeDate(date) {
+  if (!date) return null;
+  const now = new Date();
+  const target = new Date(date);
+  const diffMs = now - target;
+  const diffDays = Math.floor(diffMs / (1000 * 60 * 60 * 24));
+  
+  if (diffDays === 0) return 'Aujourd\'hui';
+  if (diffDays === 1) return 'Il y a 1 jour';
+  if (diffDays < 7) return `Il y a ${diffDays} jours`;
+  if (diffDays < 30) {
+    const weeks = Math.floor(diffDays / 7);
+    return weeks === 1 ? 'Il y a 1 semaine' : `Il y a ${weeks} semaines`;
+  }
+  const months = Math.floor(diffDays / 30);
+  return months === 1 ? 'Il y a 1 mois' : `Il y a ${months} mois`;
+}
+
+export function getLastExerciseSession(exerciseName, workoutHistory = []) {
+  if (!Array.isArray(workoutHistory) || workoutHistory.length === 0) {
+    return null;
+  }
+  for (const workout of workoutHistory) {
+    if (!Array.isArray(workout.exercises)) continue;
+    const exercise = workout.exercises.find(e => e.name === exerciseName);
+    if (exercise && Array.isArray(exercise.sets)) {
+      return {
+        sets: exercise.sets.filter(s => s.done || (s.weight && s.reps)),
+        date: workout.date || workout.completedAt,
+        exercise: exercise,
+      };
+    }
+  }
+  return null;
+}
